@@ -1,0 +1,82 @@
+# Pushing a version tag (v1.0.1) builds Giraffe on GitHub's Mac, signs it with the Developer ID kept in the "release"
+# environment, has Apple notarize it, records where it came from (an attestation anyone can check with
+# `gh attestation verify Giraffe.dmg --repo nick-earth/giraffe`), and makes a draft release to read before publishing.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: macos-26
+    environment: release     # the signing secrets live here, and only version tags can reach them
+    permissions:
+      contents: write        # create the draft release
+      id-token: write        # prove to Sigstore that this workflow made the files
+      attestations: write    # store that proof on GitHub
+    steps:
+      # pinned to commits, so a changed tag upstream can't change what runs with the signing keys
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0             # the build number is the commit count
+          persist-credentials: false
+
+      - name: Put the signing certificate and notarization key in place
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          # a keychain of its own, with a password nobody ever sees, deleted again at the end
+          KC="$RUNNER_TEMP/signing.keychain-db"; KP="$(openssl rand -hex 24)"
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          printf %s "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          printf %s "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          chmod 600 "$RUNNER_TEMP/notary.p8"
+
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: VERSION="${GITHUB_REF_NAME#v}" ./build.sh release
+
+      - name: Record where the files came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
+        with:
+          subject-path: |
+            build/Giraffe.dmg
+            build/Giraffe.zip
+
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## Check your download"
+            echo
+            echo "Built from this tag by GitHub Actions, signed with Giraffe's Developer ID and notarized by Apple. To check that a file came from this repository's code:"
+            echo
+            echo '```'
+            echo "gh attestation verify Giraffe.dmg --repo $GITHUB_REPOSITORY"
+            echo '```'
+            echo
+            echo '```'
+            (cd build && shasum -a 256 Giraffe.dmg Giraffe.zip)
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" build/Giraffe.dmg build/Giraffe.zip --draft --verify-tag \
+            --title "Giraffe ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+
+      - name: Remove the keychain and key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"

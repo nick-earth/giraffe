@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- The picture behind the disk image's window (600 × 400). Finder draws Giraffe's icon at 150,180 and the
+     Applications link at 450,180 on top of it. Render it with Tools/dmg/make.sh. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 600px; height: 400px; overflow: hidden; }
+  body {
+    position: relative;
+    background: #f7f1e6;
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Light, because Finder always draws the icons' names in black on a picture, even in dark mode. Warm paper with
+     the app's amber pooled under its icon. (No film grain: noise doesn't compress, and it made the picture a megabyte.) */
+  .glow {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse 60% 55% at 22% 105%, rgba(240, 150, 42, 0.22), rgba(240, 150, 42, 0.06) 55%, transparent 80%);
+  }
+  svg.arrow { position: absolute; left: 240px; top: 150px; width: 120px; height: 60px; }
+  .hint {
+    position: absolute; left: 0; right: 0; top: 284px; text-align: center;
+    color: #7a7064; letter-spacing: 0.01em;
+  }
+  .hint b { color: #2b2620; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="glow"></div>
+  <!-- one smooth curve, with the head turned to follow the curve where it ends -->
+  <svg class="arrow" viewBox="0 0 120 60" fill="none" stroke="#d9870f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 40 Q 60 6 108 34"/>
+    <path d="M102.1 21.3 L 108 34 L 94 35.2"/>
+  </svg>
+  <div class="hint">Drag <b>Giraffe</b> into <b>Applications</b></div>
+</body>
+</html>

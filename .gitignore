@@ -1,0 +1,26 @@
+# build output (./build.sh writes everything here)
+build/
+.build/
+DerivedData/
+
+# Xcode and Swift Package Manager, if you open it in Xcode
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+.swiftpm/
+
+# signing and notarizing: certificates, profiles and logins never belong in the repo
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+
+# macOS and editors
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/

@@ -1,0 +1,29 @@
+# Every pull request and every push to main: build the app and run all the tests on a Mac.
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    steps:
+      # pinned to a commit, so a changed tag upstream can't change what runs here
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0             # the build number is the commit count
+          persist-credentials: false # the tests never need to push
+      - name: Build the app
+        run: ./build.sh
+      - name: Build the test runner and read awkward projects
+        run: |
+          bash Tests/fixtures.sh "$RUNNER_TEMP/fixtures"
+          ./test.sh "$RUNNER_TEMP/fixtures"
+      - name: Fetching changes nothing of yours
+        run: bash Tests/fetch.sh "$RUNNER_TEMP/fetch"
+      - name: Signatures are verified correctly
+        run: bash Tests/signing.sh "$RUNNER_TEMP/signing"
+      - name: Booby-trapped projects can't run anything
+        run: bash Tests/security.sh "$RUNNER_TEMP/security"
