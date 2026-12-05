@@ -10,6 +10,7 @@
   <a href="https://github.com/nick-earth/giraffe/attestations"><img src="https://img.shields.io/badge/build-attested-2ea44f" alt="Build attested"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-555" alt="macOS 14 or later">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-555" alt="MIT licence"></a>
+  <a href="https://github.com/sponsors/nick-earth"><img src="https://img.shields.io/badge/sponsor-GitHub-db61a2?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://ko-fi.com/nickearth"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
 </p>
 
