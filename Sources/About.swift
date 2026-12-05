@@ -16,7 +16,7 @@ enum About {
         let credits = NSMutableAttributedString(string: "A read-only git graph for all your projects.\n", attributes: [
             .font: small, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: center])
         let links = [("Website", "https://giraffe.nick.earth"), ("Source", "https://github.com/nick-earth/giraffe"),
-                     ("Privacy", "https://giraffe.nick.earth/privacy"), ("Sponsor", "https://github.com/sponsors/nick-earth")]
+                     ("Privacy", "https://giraffe.nick.earth/privacy"), ("Support", "https://ko-fi.com/nickearth")]
         for (i, (title, url)) in links.enumerated() {
             if i > 0 { credits.append(NSAttributedString(string: "  ·  ", attributes: [.font: small, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: center])) }
             credits.append(NSAttributedString(string: title, attributes: [.font: small, .link: URL(string: url)!, .paragraphStyle: center]))
