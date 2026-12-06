@@ -633,12 +633,23 @@ final class Watcher {
     }
 }
 
-/// Places to open a folder in, limited to the apps on this Mac.
+/// Places to open a folder in, limited to the apps on this Mac. Every app here opens a folder it's handed: Alacritty
+/// and WezTerm aren't, because they start in the home folder whatever they're given.
 enum Opener {
     struct App: Identifiable { var id: String; var name: String; var url: URL }
     static let apps: [App] = [
-        "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.sublimetext.4", "com.jetbrains.WebStorm",
-        "com.jetbrains.intellij", "com.apple.dt.Xcode", "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+        // editors
+        "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92",
+        "com.exafunction.windsurf", "dev.zed.Zed", "dev.zed.Zed-Preview", "com.sublimetext.4", "com.sublimetext.3",
+        "com.panic.Nova", "com.barebones.bbedit", "com.macromates.TextMate", "com.coteditor.CotEditor", "com.apple.dt.Xcode",
+        // JetBrains and Android Studio
+        "com.jetbrains.WebStorm", "com.jetbrains.intellij", "com.jetbrains.intellij.ce", "com.jetbrains.pycharm",
+        "com.jetbrains.pycharm.ce", "com.jetbrains.goland", "com.jetbrains.rustrover", "com.jetbrains.PhpStorm",
+        "com.jetbrains.rubymine", "com.jetbrains.CLion", "com.jetbrains.rider", "com.google.android.studio",
+        // git apps
+        "com.DanPristupov.Fork", "com.fournova.Tower3", "com.github.GitHubClient", "com.torusknot.SourceTreeNotMAS",
+        // terminals
+        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
     ].compactMap { id in
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map {
             App(id: id, name: $0.deletingPathExtension().lastPathComponent, url: $0)

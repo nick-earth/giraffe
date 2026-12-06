@@ -56,6 +56,7 @@ Needs only the Command Line Tools (`xcode-select --install`).
 ```bash
 ./test.sh ~/Developer                   # read every project in a folder
 bash Tests/security.sh "$(mktemp -d)"   # projects that try to make Giraffe run something
+./Tests/syntax.sh                       # code colouring in every language, and that no file can break it
 ```
 
 `Tests/fetch.sh` and `Tests/signing.sh` work the same way, each in an empty folder. GitHub runs all of them on every pull request.

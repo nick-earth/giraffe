@@ -4,6 +4,7 @@ import SwiftUI
 struct DiffPane: View {
     @ObservedObject var model: ProjectModel
     var file: FileChange
+    @AppStorage("syntax") private var colourCode = true
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -15,7 +16,7 @@ struct DiffPane: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
             Divider().overlay(Color.hairline)
-            if let diff = model.diff { DiffText(diff: diff, path: file.path) } else { Color.canvas }
+            if let diff = model.diff { DiffText(diff: diff, path: file.path, colour: colourCode) } else { Color.canvas }
         }
         .background(Color.raised)
     }
@@ -24,6 +25,7 @@ struct DiffPane: View {
 struct DiffText: NSViewRepresentable {
     var diff: Diff
     var path: String
+    var colour: Bool
 
     func makeNSView(context: Context) -> NSScrollView {
         let storage = NSTextStorage(), manager = NSLayoutManager()
@@ -53,12 +55,13 @@ struct DiffText: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let view = scroll.documentView as? DiffTextView, view.diff != diff || view.path != path else { return }
+        guard let view = scroll.documentView as? DiffTextView, view.diff != diff || view.path != path || view.colour != colour else { return }
         let isRefresh = view.diff.lines.first?.text == diff.lines.first?.text && !view.diff.lines.isEmpty && view.path == path
         view.diff = diff
         view.path = path
+        view.colour = colour
         // Untrusted projects can hold anything, so very big diffs stay plain rather than risk a slow redraw.
-        let language = Syntax.language(for: path).flatMap { lang in
+        let language = !colour ? nil : Syntax.language(for: path).flatMap { lang in
             diff.lines.reduce(0) { $0 + $1.text.utf16.count } <= Syntax.maxText ? lang : nil
         }
         // The old and new sides each carry their own open comment or string from line to line.
@@ -112,6 +115,7 @@ final class DiffTextView: NSTextView {
     static let gutter: CGFloat = 92, lineHeight: CGFloat = 18
     var diff = Diff(lines: [])
     var path = ""
+    var colour = true
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)

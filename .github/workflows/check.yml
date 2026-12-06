@@ -21,6 +21,8 @@ jobs:
         run: |
           bash Tests/fixtures.sh "$RUNNER_TEMP/fixtures"
           ./test.sh "$RUNNER_TEMP/fixtures"
+      - name: Code in diffs is coloured correctly and safely
+        run: ./Tests/syntax.sh
       - name: Fetching changes nothing of yours
         run: bash Tests/fetch.sh "$RUNNER_TEMP/fetch"
       - name: Signatures are verified correctly

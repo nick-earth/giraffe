@@ -11,6 +11,7 @@ struct GiraffeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = Store()
     @ObservedObject private var updater = Updater.shared
+    @AppStorage("syntax") private var colourCode = true
 
     var body: some Scene {
         Window("Giraffe", id: "main") {
@@ -44,6 +45,8 @@ struct GiraffeApp: App {
                     .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(store.selection == nil || store.selection == Store.overview)
                 Button("Fetch All Projects") { store.fetchAll() }.disabled(store.repos.isEmpty)
                 Toggle("Fetch Automatically", isOn: $store.autoFetch)
+                Divider()
+                Toggle("Colour Code in Diffs", isOn: $colourCode)
                 Divider()
             }
         }
