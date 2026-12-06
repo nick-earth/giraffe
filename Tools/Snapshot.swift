@@ -84,6 +84,10 @@ enum Snapshot {
                 store.project.reveal(tree); await wait(0.6)
                 if let f = store.project.files?.first { store.project.open(f) }
                 await shot("3-wip-diff")
+                if env["GIRAFFE_DIFFS"] == "1" {   // every changed file's diff, to check the code colouring
+                    for f in store.project.files ?? [] { store.project.open(f); await shot("3-diff-" + (f.path as NSString).lastPathComponent) }
+                    exit(0)
+                }
                 store.project.clearSelection()
             }
             if let ref = repo.unmerged.first { store.project.focus(ref); await shot("4-focus"); store.project.unfocus() }
