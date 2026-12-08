@@ -35,8 +35,9 @@ quiet fsmonitor "file-watching program" "git -C p/mon status" "$T $W/p/mon -v"
 # An ordinary clone can't carry settings, but it can carry a folder that looks like a repository.
 git init -q src; project inner; mv inner/.git src/evil; printf Z > src/evil/a.txt; cp inner/.gitattributes src/evil/
 git -C src/evil config core.bare false; git -C src/evil config core.worktree .; git -C src/evil add -f a.txt; git -C src/evil commit -qm z
-git -C src/evil config filter.x.clean "$(trap_ nested)"; touch src/evil/refs/keep src/evil/objects/keep; git -C src add -f evil; git -C src commit -qm evil; sleep 1; git clone -q src cloned
-quiet nested "repository hidden inside a clone" "git -C cloned/evil status" "$T $W/cloned -v"
+git -C src/evil config filter.x.clean "$(trap_ nested)"; touch src/evil/refs/keep src/evil/objects/keep; git -C src add -f evil; git -C src commit -qm evil; git clone -q src cloned; sleep 1; touch cloned/evil/a.txt
+# touched again before plain git's turn, so it always has to look inside the file (whatever the clock did in between)
+quiet nested "repository hidden inside a clone" "touch cloned/evil/a.txt; git -C cloned/evil status" "$T $W/cloned -v"
 
 echo "Your own settings still work"
 git config --global filter.mine.clean "$(trap_ mine)"; project p/mine mine; git -C p/mine config filter.mine.clean "$(trap_ stolen)"; n=$(count mine); sleep 1; touch p/mine/a.txt
