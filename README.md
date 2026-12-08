@@ -49,7 +49,9 @@ Each release's notes also list the files' SHA-256 checksums.
 ./build.sh install   # build and copy to /Applications
 ```
 
-Needs only the Command Line Tools (`xcode-select --install`).
+Needs the Command Line Tools (`xcode-select --install`). With Xcode 26 or later installed too, the icon also gets its dark and tinted versions for macOS 26.
+
+The pictures in this README are of pretend, giraffe-themed projects (`Tools/demo.sh`), taken by `./build.sh snapshot` (see `Tools/Snapshot.swift`).
 
 ## Test
 
@@ -57,19 +59,20 @@ Needs only the Command Line Tools (`xcode-select --install`).
 ./test.sh ~/Developer                   # read every project in a folder
 bash Tests/security.sh "$(mktemp -d)"   # projects that try to make Giraffe run something
 ./Tests/syntax.sh                       # code colouring in every language, and that no file can break it
+./Tests/updater.sh                      # only a real, newer, signed and notarized Giraffe can update Giraffe
 ```
 
-`Tests/fetch.sh` and `Tests/signing.sh` work the same way, each in an empty folder. GitHub runs all of them on every pull request.
+`Tests/fetch.sh` and `Tests/signing.sh` work the same way, each in an empty folder. GitHub runs all of them on every pull request and every push to `main`, and scans the code with CodeQL.
 
 ## Release
 
 Changes go in through pull requests. To release what's on `main`:
 
 ```bash
-./release.sh 1.0.1
+./release.sh 1.0.3
 ```
 
-This tags `v1.0.1` and pushes the tag. GitHub Actions then builds Giraffe, signs it, has Apple notarize it, records where the files came from and makes a draft release with `Giraffe.dmg` (for people) and `Giraffe.zip` (for the updater). Read the draft and publish it on GitHub.
+This tags `v1.0.3` and pushes the tag. GitHub Actions then asks for the release to be approved, builds Giraffe, signs it, has Apple notarize it, records where the files came from and makes a draft release with `Giraffe.dmg` (for people) and `Giraffe.zip` (for the updater). Read the draft and publish it on GitHub.
 
 Versions are `major.minor.patch`; the build number is the number of commits, so it only goes up. The draft's notes list the pull requests merged since the last release, and that list is the "What's new" people see in the update window, so give pull requests titles written for the people who use Giraffe.
 

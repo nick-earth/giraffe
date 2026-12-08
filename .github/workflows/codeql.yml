@@ -3,8 +3,12 @@
 name: CodeQL
 on:
   pull_request:
+    # words and pictures only: nothing that's built or tested changed, so there's nothing to check
+    paths-ignore: ["**.md", "docs/**", "LICENSE", ".github/FUNDING.yml"]
   push:
     branches: [main]
+    # words and pictures only: nothing that's built or tested changed, so there's nothing to check
+    paths-ignore: ["**.md", "docs/**", "LICENSE", ".github/FUNDING.yml"]
   schedule:
     - cron: "17 6 * * 1"
 permissions:
