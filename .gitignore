@@ -3,6 +3,9 @@ build/
 .build/
 DerivedData/
 
+# private working files: drafts, promo renders, local notes
+.dev/
+
 # Xcode and Swift Package Manager, if you open it in Xcode
 *.xcodeproj/
 *.xcworkspace/

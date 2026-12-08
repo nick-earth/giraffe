@@ -1,0 +1,39 @@
+# GitHub's code scanning (CodeQL): looks through the Swift code and these workflows for security mistakes on every
+# push to main, every pull request and once a week, and lists anything it finds under Security → Code scanning.
+name: CodeQL
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+permissions:
+  contents: read
+jobs:
+  analyze:
+    name: Scan ${{ matrix.language }}
+    runs-on: ${{ matrix.language == 'swift' && 'macos-26' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      security-events: write   # to upload what it finds
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [swift, actions]
+    steps:
+      # pinned to commits, so a changed tag upstream can't change what runs here
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0             # the build number is the commit count
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934   # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'swift' && 'manual' || 'none' }}
+      - name: Build the app, so CodeQL sees the code as it's compiled
+        if: matrix.language == 'swift'
+        run: ./build.sh
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934   # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

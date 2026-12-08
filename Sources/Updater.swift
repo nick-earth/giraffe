@@ -265,7 +265,7 @@ final class Updater: ObservableObject {
 
     /// Looks inside the zip before anything is unpacked: no links (Giraffe has none), and no names that could land
     /// outside the folder it's unpacked into.
-    nonisolated private static func safeArchive(_ zip: URL) -> Bool {
+    nonisolated static func safeArchive(_ zip: URL) -> Bool {
         guard let long = output("/usr/bin/zipinfo", [zip.path]), let names = output("/usr/bin/zipinfo", ["-1", zip.path]) else { return false }
         let entries = long.split(separator: "\n").filter { $0.first.map { "-dl".contains($0) } ?? false }
         guard !entries.isEmpty, !entries.contains(where: { $0.hasPrefix("l") }) else { return false }

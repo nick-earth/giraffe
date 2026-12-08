@@ -27,5 +27,7 @@ jobs:
         run: bash Tests/fetch.sh "$RUNNER_TEMP/fetch"
       - name: Signatures are verified correctly
         run: bash Tests/signing.sh "$RUNNER_TEMP/signing"
+      - name: Updates can't be faked
+        run: ./Tests/updater.sh
       - name: Booby-trapped projects can't run anything
         run: bash Tests/security.sh "$RUNNER_TEMP/security"
