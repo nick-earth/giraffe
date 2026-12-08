@@ -14,10 +14,10 @@ FLAGS=""
 EXTRA=""
 if [ "$MODE" = release ]; then
   # One-time setup: 1. join the Apple Developer Program  2. put a "Developer ID Application" certificate for team
-  # SWL693359D in the keychain  3. save an App Store Connect API key for notarizing:
-  #    xcrun notarytool store-credentials giraffe --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer-id>
+  # SWL693359D in the keychain  3. save the team's default App Store Connect API key for notarizing (every app uses it):
+  #    xcrun notarytool store-credentials notary --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer-id>
   TEAM="${TEAM:-SWL693359D}"
-  PROFILE="${NOTARY_PROFILE:-giraffe}"
+  PROFILE="${NOTARY_PROFILE:-notary}"
   IDENTITY="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($TEAM)\)\"/\1/p" | head -1)"
   [ -n "$IDENTITY" ] || { echo "No \"Developer ID Application\" certificate for team $TEAM on this Mac." >&2; exit 1; }
   # GitHub Actions passes the key itself (NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER); on a Mac it's the saved profile.
