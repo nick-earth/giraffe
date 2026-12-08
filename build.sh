@@ -15,7 +15,7 @@ EXTRA=""
 if [ "$MODE" = release ]; then
   # One-time setup: 1. join the Apple Developer Program  2. put a "Developer ID Application" certificate for team
   # SWL693359D in the keychain  3. save the team's default App Store Connect API key for notarizing (one key for every app):
-  #    xcrun notarytool store-credentials notary --key AuthKey_4RB88B45AB.p8 --key-id 4RB88B45AB --issuer <issuer-id>
+  #    xcrun notarytool store-credentials notary --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer-id>
   TEAM="${TEAM:-SWL693359D}"
   PROFILE="${NOTARY_PROFILE:-notary}"
   IDENTITY="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($TEAM)\)\"/\1/p" | head -1)"
