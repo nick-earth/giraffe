@@ -1,13 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Uncommitted files grouped under their folders, Finder style. Folders start open; a folder holding nothing but one
+/// Changed files grouped under their folders, Finder style, for uncommitted work and for commits. Folders start open; a folder holding nothing but one
 /// other folder shares its row ("Sources/App/Views"), so deep paths don't march off to the right.
 struct ChangeTree: View {
     @ObservedObject var model: ProjectModel
     var files: [FileChange]
     /// The checkout the paths are relative to.
     var root: String
+    /// Uncommitted work, whose files are on disk as listed. A commit's files may since have moved or gone, so
+    /// those only offer Show in Finder when they're there now.
+    var live = true
     /// Folders the person has closed, by path. Everything else is open.
     @State private var closed: Set<String> = []
 
@@ -87,10 +90,10 @@ struct ChangeTree: View {
             ForEach(rows(top)) { row in
                 switch row {
                 case .folder(let folder, let depth):
-                    FolderRow(folder: folder, depth: depth, open: !closed.contains(folder.path), root: root,
+                    FolderRow(folder: folder, depth: depth, open: !closed.contains(folder.path), root: root, live: live,
                               toggle: { toggle(folder.path) }, setAll: { setAll(folder, open: $0) })
                 case .file(let file, let depth):
-                    ChangeRow(model: model, file: file, depth: depth, root: root)
+                    ChangeRow(model: model, file: file, depth: depth, root: root, live: live)
                 }
             }
         }
@@ -116,6 +119,8 @@ enum ChangePath {
         return (root as NSString).appendingPathComponent(trimmed)
     }
 
+    static func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
+
     /// A deleted file isn't there to select, so this shows the nearest folder that still is.
     static func reveal(_ path: String, root: String) {
         var target = path
@@ -132,9 +137,11 @@ private struct RowActions: View {
     var path: String
     var root: String
     var gone: Bool
+    /// False hides Show in Finder, for a commit's file that isn't on disk now.
+    var reveal = true
     var body: some View {
         HStack(spacing: 2) {
-            button("folder", gone ? "Show the folder it was in, in Finder" : "Show in Finder") { ChangePath.reveal(path, root: root) }
+            if reveal { button("folder", gone ? "Show the folder it was in, in Finder" : "Show in Finder") { ChangePath.reveal(path, root: root) } }
             button("doc.on.doc", "Copy path") { Opener.copy(path) }
         }
     }
@@ -169,6 +176,7 @@ struct FolderRow: View {
     var depth: Int
     var open: Bool
     var root: String
+    var live: Bool
     var toggle: () -> Void
     var setAll: (Bool) -> Void
     @State private var hover = false
@@ -176,6 +184,7 @@ struct FolderRow: View {
     var body: some View {
         let files = folder.allFiles
         let path = ChangePath.full(folder.path, in: root)
+        let there = live || ChangePath.exists(path)
         Button {
             // Option-click opens or closes everything inside too, as in Finder.
             if NSEvent.modifierFlags.contains(.option) { setAll(!open) } else { withAnimation(.easeOut(duration: 0.12)) { toggle() } }
@@ -190,7 +199,7 @@ struct FolderRow: View {
                 ZStack(alignment: .trailing) {
                     Counts(additions: files.compactMap(\.additions).reduce(0, +), deletions: files.compactMap(\.deletions).reduce(0, +))
                         .opacity(hover ? 0 : 1)
-                    RowActions(path: path, root: root, gone: false).opacity(hover ? 1 : 0).allowsHitTesting(hover)
+                    RowActions(path: path, root: root, gone: false, reveal: there).opacity(hover ? 1 : 0).allowsHitTesting(hover)
                 }
             }
             .padding(.leading, 8 + CGFloat(depth) * indent).padding(.trailing, 8).padding(.vertical, 4)
@@ -199,7 +208,7 @@ struct FolderRow: View {
         .onHover { hover = $0 }
         .help(folder.path)
         .contextMenu {
-            Button("Show in Finder") { ChangePath.reveal(path, root: root) }
+            if there { Button("Show in Finder") { ChangePath.reveal(path, root: root) } }
             Button("Copy Path") { Opener.copy(path) }
             Button("Copy Relative Path") { Opener.copy(folder.path) }
             Divider()
@@ -216,10 +225,12 @@ struct ChangeRow: View {
     var file: FileChange
     var depth: Int
     var root: String
+    var live: Bool
     @State private var hover = false
 
     var body: some View {
         let path = ChangePath.full(file.path, in: root)
+        let there = live || ChangePath.exists(path)
         let chosen = model.file?.path == file.path
         Button { chosen ? model.closeFile() : model.open(file) } label: {
             HStack(spacing: 6) {
@@ -235,7 +246,7 @@ struct ChangeRow: View {
                 Spacer(minLength: 4)
                 ZStack(alignment: .trailing) {
                     Counts(additions: file.additions ?? 0, deletions: file.deletions ?? 0).opacity(hover ? 0 : 1)
-                    RowActions(path: path, root: root, gone: file.status == "D").opacity(hover ? 1 : 0).allowsHitTesting(hover)
+                    RowActions(path: path, root: root, gone: live && file.status == "D", reveal: there).opacity(hover ? 1 : 0).allowsHitTesting(hover)
                 }
             }
             .padding(.leading, 8 + CGFloat(depth) * indent).padding(.trailing, 8).padding(.vertical, 4)
@@ -244,7 +255,7 @@ struct ChangeRow: View {
         .onHover { hover = $0 }
         .help(file.path)
         .contextMenu {
-            Button(file.status == "D" ? "Show Folder in Finder" : "Show in Finder") { ChangePath.reveal(path, root: root) }
+            if there { Button(live && file.status == "D" ? "Show Folder in Finder" : "Show in Finder") { ChangePath.reveal(path, root: root) } }
             Button("Copy Path") { Opener.copy(path) }
             Button("Copy Relative Path") { Opener.copy(file.path) }
         }

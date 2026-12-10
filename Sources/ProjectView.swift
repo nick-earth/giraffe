@@ -363,18 +363,13 @@ struct CommitDetail: View {
                 if minus > 0 { Text("−\(minus)").foregroundStyle(Color.removed) }
             }
             .font(.system(size: 12).monospacedDigit())
+            // A commit's paths are shown as they'd be in the main checkout. Each commit starts with every folder open.
             if case .wip(let root) = commit.kind {
                 ChangeTree(model: model, files: Array(files.prefix(1500)), root: root)
-                    .padding(.horizontal, -8)
+                    .padding(.horizontal, -8).id(commit.id)
             } else {
-            LazyVStack(spacing: 1) {
-                ForEach(files.prefix(1500)) { file in
-                    Button { model.file?.path == file.path ? model.closeFile() : model.open(file) } label: { FileRow(file: file) }
-                        .buttonStyle(QuietButton(selected: model.file?.path == file.path))
-                        .contextMenu { Button("Copy Path") { Opener.copy(file.path) } }
-                }
-            }
-            .padding(.horizontal, -8)
+                ChangeTree(model: model, files: Array(files.prefix(1500)), root: repo.mainWorktree?.path ?? repo.path, live: false)
+                    .padding(.horizontal, -8).id(commit.id)
             }
             if files.count > 1500 { Text("\(files.count - 1500) more files aren’t listed.").font(.callout).foregroundStyle(Color.soft) }
         } else { ProgressView().controlSize(.small) }
@@ -416,34 +411,6 @@ struct SignatureLine: View {
     private var tint: Color {
         switch signature.verdict { case .good: .added; case .bad, .revoked: .removed; case .expired: .edited; default: .soft }
     }
-}
-
-struct FileRow: View {
-    var file: FileChange
-    var body: some View {
-        let isFolder = file.path.hasSuffix("/")
-        let trimmed = isFolder ? String(file.path.dropLast()) : file.path
-        let name = (trimmed as NSString).lastPathComponent, folder = (trimmed as NSString).deletingLastPathComponent
-        HStack(spacing: 8) {
-            Text(letter).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(tint).frame(width: 12).help(word)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name + (isFolder ? "/" : "")).font(.system(size: 12.5)).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.middle)
-                if !folder.isEmpty { Text(folder).font(.system(size: 11)).foregroundStyle(Color.faint).lineLimit(1).truncationMode(.head) }
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: 5) {
-                if let n = file.additions, n > 0 { Text("+\(n)").foregroundStyle(Color.added) }
-                if let n = file.deletions, n > 0 { Text("−\(n)").foregroundStyle(Color.removed) }
-            }
-            .font(.system(size: 11).monospacedDigit())
-        }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(word): \(file.path)")
-    }
-    private var letter: String { file.letter }
-    private var word: String { file.word }
-    private var tint: Color { file.tint }
 }
 
 extension FileChange {
