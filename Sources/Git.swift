@@ -529,7 +529,8 @@ enum RepoReader {
                 return parts.count > n ? String(parts[n]) : ""
             }
             func letter() -> Character {
-                let xy = Array(field(1))
+                // The second word only: field(1) would run on to the end of the line.
+                let xy = Array(entry.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).dropFirst().first ?? "")
                 guard xy.count == 2 else { return "M" }
                 return xy[1] != "." ? xy[1] : xy[0]
             }

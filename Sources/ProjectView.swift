@@ -363,6 +363,10 @@ struct CommitDetail: View {
                 if minus > 0 { Text("−\(minus)").foregroundStyle(Color.removed) }
             }
             .font(.system(size: 12).monospacedDigit())
+            if case .wip(let root) = commit.kind {
+                ChangeTree(model: model, files: Array(files.prefix(1500)), root: root)
+                    .padding(.horizontal, -8)
+            } else {
             LazyVStack(spacing: 1) {
                 ForEach(files.prefix(1500)) { file in
                     Button { model.file?.path == file.path ? model.closeFile() : model.open(file) } label: { FileRow(file: file) }
@@ -371,6 +375,7 @@ struct CommitDetail: View {
                 }
             }
             .padding(.horizontal, -8)
+            }
             if files.count > 1500 { Text("\(files.count - 1500) more files aren’t listed.").font(.callout).foregroundStyle(Color.soft) }
         } else { ProgressView().controlSize(.small) }
     }
@@ -436,11 +441,18 @@ struct FileRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(word): \(file.path)")
     }
-    private var letter: String { file.status == "?" ? "N" : file.status == "U" ? "!" : String(file.status) }
-    private var word: String {
-        ["M": "Modified", "A": "Added", "D": "Deleted", "R": "Renamed", "C": "Copied", "T": "Type changed", "U": "Conflict", "?": "New, not added to git"][file.status] ?? "Changed"
+    private var letter: String { file.letter }
+    private var word: String { file.word }
+    private var tint: Color { file.tint }
+}
+
+extension FileChange {
+    /// The one-letter mark a file's row starts with.
+    var letter: String { status == "?" ? "N" : status == "U" ? "!" : String(status) }
+    var word: String {
+        ["M": "Modified", "A": "Added", "D": "Deleted", "R": "Renamed", "C": "Copied", "T": "Type changed", "U": "Conflict", "?": "New, not added to git"][status] ?? "Changed"
     }
-    private var tint: Color {
-        switch file.status { case "A", "?": .added; case "D", "U": .removed; case "M": .edited; default: .soft }
+    var tint: Color {
+        switch status { case "A", "?": .added; case "D", "U": .removed; case "M": .edited; case "R": .renamed; case "C": .copied; case "T": .retyped; default: .soft }
     }
 }

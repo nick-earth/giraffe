@@ -26,6 +26,10 @@ enum Theme {
     static let claude = pair(0xC15F3C, 0xE58A6A)
     static let added = pair(0x16794A, 0x5CD192)
     static let removed = pair(0xC0392B, 0xFF8577)
+    /// Files that were renamed, copied or changed type (say, a file became a link).
+    static let renamed = palette[4]
+    static let copied = palette[5]
+    static let retyped = palette[6]
 
     /// Code in diffs takes its colours from the same palette, so it suits the app in light and dark mode. Comments
     /// are quiet; strings avoid the green and red already used for added and removed lines.
@@ -56,4 +60,7 @@ extension Color {
     static let claude = Color(nsColor: Theme.claude)
     static let added = Color(nsColor: Theme.added)
     static let removed = Color(nsColor: Theme.removed)
+    static let renamed = Color(nsColor: Theme.renamed)
+    static let copied = Color(nsColor: Theme.copied)
+    static let retyped = Color(nsColor: Theme.retyped)
 }
