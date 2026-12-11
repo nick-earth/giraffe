@@ -121,8 +121,16 @@ final class Store: ObservableObject {
         guard let place = found[id] else { return }
         if !busy.insert(id).inserted { again.insert(id); return }
         let started = Date()
-        let repo = await Git.background { () -> Repo? in
-            FileManager.default.fileExists(atPath: id + "/HEAD") ? RepoReader.summary(place) : nil
+        let previous = known[id]
+        func read() async -> Repo? {
+            await Git.background { FileManager.default.fileExists(atPath: id + "/HEAD") ? RepoReader.summary(place, previous: previous) : nil }
+        }
+        var repo = await read()
+        // A clean checkout that suddenly has changes may only be catching a save half-way through,
+        // so look again a moment later before moving anything around.
+        if let first = repo, let previous, first.newlyDirty(since: previous) {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            repo = await read()
         }
         if found[id] != nil {
             let old = known[id]
