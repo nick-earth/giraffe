@@ -385,13 +385,14 @@ for lang in Syntax.all {
 }
 
 /// Long lines made of one awkward piece repeated (an unclosed string, nested tags, …) must take time in proportion to
-/// their length. Times the best of a few runs to keep noise out.
+/// their length. Times the best of a few runs to keep noise out. Long lines need fewer repeats to measure well.
 func time(_ u: [UInt16], _ lang: Syntax.Language) -> Double {
+    let repeats = u.count > 2000 ? 3 : 20
     var best = Double.infinity
     for _ in 0..<5 {
         let t = Date()
-        for _ in 0..<20 { var state = Syntax.State(); _ = Syntax.spans(u, lang, &state) }
-        best = min(best, Date().timeIntervalSince(t) / 20)
+        for _ in 0..<repeats { var state = Syntax.State(); _ = Syntax.spans(u, lang, &state) }
+        best = min(best, Date().timeIntervalSince(t) / Double(repeats))
     }
     return best
 }
