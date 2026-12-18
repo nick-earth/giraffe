@@ -3,6 +3,7 @@
 # ./build.sh install    the same, then copies it to /Applications and opens it
 # ./build.sh release    signed and notarized by Apple, so it opens normally on any Mac (needs the one-time setup below)
 #                       (to publish one, use ./release.sh, which calls this)
+# ./build.sh scan       only compiles the app's code, once, for GitHub's code scanning (.github/workflows/codeql.yml)
 # ./build.sh snapshot   quick build for this Mac that can photograph itself (see Tools/Snapshot.swift)
 set -e
 cd "$(dirname "$0")"
@@ -12,6 +13,14 @@ NAME=Giraffe
 ARCHS="arm64 x86_64"
 FLAGS=""
 EXTRA=""
+if [ "$MODE" = scan ]; then
+  # Code scanning studies every compile in great detail, which takes minutes each. It needs to see the app's code once:
+  # not the icon maker, and not a second time for Intel Macs.
+  mkdir -p build
+  swiftc -swift-version 5 -parse-as-library -Onone -whole-module-optimization -target "$(uname -m)-apple-macos14.0" Sources/*.swift -o build/scan
+  rm -f build/scan
+  exit 0
+fi
 if [ "$MODE" = release ]; then
   # One-time setup: 1. join the Apple Developer Program  2. put a "Developer ID Application" certificate for team
   # SWL693359D in the keychain  3. save the team's default App Store Connect API key for notarizing (one key for every app):
@@ -65,11 +74,17 @@ else
   echo "No Xcode here: using the light icon only"
 fi
 
+# One compile for each kind of Mac, side by side. Each is waited for by itself, so a failure in either stops the build.
 SLICES=""
+PIDS=""
 for ARCH in $ARCHS; do
-  swiftc -swift-version 5 -parse-as-library -O -whole-module-optimization $FLAGS -target "$ARCH-apple-macos14.0" Sources/*.swift $EXTRA -o "build/$NAME-$ARCH"
+  swiftc -swift-version 5 -parse-as-library -O -whole-module-optimization $FLAGS -target "$ARCH-apple-macos14.0" Sources/*.swift $EXTRA -o "build/$NAME-$ARCH" &
+  PIDS="$PIDS $!"
   SLICES="$SLICES build/$NAME-$ARCH"
 done
+FAILED=""
+for PID in $PIDS; do wait "$PID" || FAILED=1; done
+[ -z "$FAILED" ] || { echo "The app didn't compile." >&2; exit 1; }
 lipo -create $SLICES -output "$APP/Contents/MacOS/$NAME"
 rm -f $SLICES
 

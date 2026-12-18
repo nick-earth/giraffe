@@ -13,6 +13,10 @@ on:
     - cron: "17 6 * * 1"
 permissions:
   contents: read
+# a newer push to the same pull request stops the checks of the older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   analyze:
     name: Scan ${{ matrix.language }}
@@ -29,15 +33,14 @@ jobs:
       # pinned to commits, so a changed tag upstream can't change what runs here
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
-          fetch-depth: 0             # the build number is the commit count
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934   # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'swift' && 'manual' || 'none' }}
-      - name: Build the app, so CodeQL sees the code as it's compiled
+      - name: Compile the app's code, so CodeQL sees it as it's compiled
         if: matrix.language == 'swift'
-        run: ./build.sh
+        run: ./build.sh scan
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934   # v4.39.5
         with:
           category: /language:${{ matrix.language }}

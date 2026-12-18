@@ -1,0 +1,26 @@
+# GitHub sometimes has no Mac free and, after about 15 minutes, marks the checks as failed without starting them. This starts
+# them again (up to 4 tries in all). Checks that did run and found something are left alone.
+name: Retry
+on:
+  workflow_run:
+    workflows: [Check, CodeQL]
+    types: [completed]
+permissions: {}
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write   # to start a run again; no code is checked out here
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs"
+          # a job that never got a machine has no machine name; a job that got one and failed is a real failure
+          never="$(gh api "$jobs" --jq '[.jobs[] | select((.conclusion == "failure" or .conclusion == "cancelled") and (.runner_name // "") == "")] | length')"
+          real="$(gh api "$jobs" --jq '[.jobs[] | select(.conclusion == "failure" and (.runner_name // "") != "")] | length')"
+          echo "$never never started, $real really failed"
+          if [ "$never" -gt 0 ] && [ "$real" = 0 ]; then gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun"; fi

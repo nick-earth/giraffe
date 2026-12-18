@@ -1,4 +1,5 @@
-# Every pull request and every push to main: build the app and run all the tests on a Mac.
+# Every pull request and every push to main: build the app and run all the tests on a Mac. GitHub is often short of Macs,
+# so a merge whose code is exactly what its pull request already passed with isn't tested a second time.
 name: Check
 on:
   pull_request:
@@ -10,8 +11,44 @@ on:
     paths-ignore: ["**.md", "docs/**", "LICENSE", ".github/FUNDING.yml"]
 permissions:
   contents: read
+# a newer push to the same pull request stops the checks of the older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
+  needed:
+    name: anything new to test?
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      test: ${{ steps.look.outputs.test }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # anything unexpected here (GitHub not answering, no pull request) means: test it
+          test=true
+          api() { gh api "repos/$GITHUB_REPOSITORY/$1" --jq "$2"; }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            head="$(api "commits/$GITHUB_SHA/pulls" 'map(select(.merged_at))[0].head.sha // empty')" || head=""
+            if [ -n "$head" ]; then
+              merged="$(api "git/commits/$GITHUB_SHA" .tree.sha)" || merged=""
+              tested="$(api "git/commits/$head" .tree.sha)" || tested=""
+              passed="$(api "commits/$head/check-runs?check_name=check&filter=latest" '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length')" || passed=0
+              if [ -n "$merged" ] && [ "$merged" = "$tested" ] && [ "$passed" -gt 0 ]; then
+                test=false
+                echo "Same code as $head, which passed on its pull request." | tee -a "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+          fi
+          echo "test=$test" >> "$GITHUB_OUTPUT"
   check:
+    needs: needed
+    if: needs.needed.outputs.test == 'true'
     runs-on: macos-26
     steps:
       # pinned to a commit, so a changed tag upstream can't change what runs here
