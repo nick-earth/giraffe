@@ -105,6 +105,16 @@ struct Worktree: Identifiable, Equatable {
     var wipID: String { "wip:" + path }
 }
 
+extension Repo {
+    /// Checkouts that were clean before and have changes now. Editors and tools save by writing a
+    /// temporary file and renaming it, and a status read in between sees a change that's gone a moment later.
+    func newlyDirty(since old: Repo) -> Bool {
+        worktrees.contains { tree in
+            tree.isDirty && old.worktrees.contains { $0.path == tree.path && !$0.missing && !$0.isDirty }
+        }
+    }
+}
+
 struct Divergence: Equatable { var ahead: Int; var behind: Int }
 
 struct Repo: Identifiable, Equatable {

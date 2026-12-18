@@ -60,6 +60,23 @@ if args.contains("--distances") {   // used by Tests/security.sh
     let again = RepoReader.readDivergence(repo) == repo.divergence
     exit(wrong.isEmpty && again && repo.locals.count > 12 ? 0 : 1)
 }
+if args.contains("--status") {   // used by Tests/status.sh, on a project with an uncommitted change
+    let place = Scanner.repositories(under: root)[0]
+    let dirty = RepoReader.summary(place)
+    var clean = dirty
+    for i in clean.worktrees.indices { clean.worktrees[i].changes = []; clean.worktrees[i].lastEdit = nil }
+    check(dirty.worktrees.first?.isDirty == true, "the project has a change to see")
+    check(dirty.newlyDirty(since: clean), "a clean checkout that gains changes counts as newly dirty")
+    check(!dirty.newlyDirty(since: dirty), "one that already had changes doesn't")
+    check(!clean.newlyDirty(since: dirty), "nor does one that was cleaned up")
+    // With the index unreadable git status fails, and the last reading should stand rather than look clean.
+    let index = place.gitDir + "/index"
+    chmod(index, 0)
+    check(RepoReader.summary(place, previous: dirty).worktrees.first?.changes == dirty.worktrees.first?.changes, "a failed status keeps what was there")
+    check(RepoReader.summary(place).worktrees.first?.isDirty == false, "with nothing to go on, it shows nothing")
+    chmod(index, 0o644)
+    exit(failures == 0 ? 0 : 1)
+}
 let start = Date()
 let found = Scanner.repositories(under: root)
 print("Found \(found.count) in \(Int(-start.timeIntervalSinceNow * 1000))ms")

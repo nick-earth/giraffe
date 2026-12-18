@@ -391,7 +391,8 @@ enum Scanner {
 enum RepoReader {
     private static let sep = "\u{1f}"
 
-    static func summary(_ found: Scanner.Found, miniLimit: Int = 46) -> Repo {
+    /// `previous` is what was read last time, kept for any checkout git can't read right now.
+    static func summary(_ found: Scanner.Found, previous: Repo? = nil, miniLimit: Int = 46) -> Repo {
         let parent = (found.path as NSString).deletingLastPathComponent
         let root = Scanner.canonical(found.root)
         var name = (found.path as NSString).lastPathComponent
@@ -403,7 +404,7 @@ enum RepoReader {
             return repo
         }
         repo.refs = refs
-        repo.worktrees = readWorktrees(found.gitDir)
+        repo.worktrees = readWorktrees(found.gitDir, previous: previous?.worktrees ?? [])
         repo.remotes = (Git.text(["remote"], in: found.gitDir) ?? "").split(separator: "\n").map(String.init)
         repo.stashes = readStashes(found.gitDir)
         findTrunk(&repo)
@@ -480,7 +481,7 @@ enum RepoReader {
         return locals + others.compactMap { make($0, .remote, "refs/remotes/") ?? make($0, .tag, "refs/tags/") }
     }
 
-    static func readWorktrees(_ dir: String) -> [Worktree] {
+    static func readWorktrees(_ dir: String, previous: [Worktree] = []) -> [Worktree] {
         guard let text = Git.text(["worktree", "list", "--porcelain"], in: dir) else { return [] }
         let fm = FileManager.default
         return text.components(separatedBy: "\n\n").enumerated().compactMap { i, block in
@@ -497,17 +498,22 @@ enum RepoReader {
                 tree.missing = true
                 return tree
             }
-            readStatus(&tree)
+            // A failed status says nothing about the files, so don't let the checkout look clean for a moment.
+            if !readStatus(&tree), let old = previous.first(where: { $0.path == tree.path }) {
+                tree.changes = old.changes
+                tree.lastEdit = old.lastEdit
+            }
             readOperation(&tree)
             tree.claudeSeen = ClaudeActivity.lastSeen(in: tree.path)
             return tree
         }
     }
 
-    static func readStatus(_ tree: inout Worktree) {
+    @discardableResult
+    static func readStatus(_ tree: inout Worktree) -> Bool {
         // Submodules have settings of their own, so compare which commit they're on without going inside.
         guard let safe = Trust.forFiles(in: tree.path),
-              let out = Git.run(["status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"], in: tree.path, overriding: safe), out.ok else { return }
+              let out = Git.run(["status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"], in: tree.path, overriding: safe), out.ok else { return false }
         tree.changes = parseStatus(out.text)
         var newest: Date?
         for change in tree.changes.prefix(400) {
@@ -517,6 +523,7 @@ enum RepoReader {
             newest = max(newest ?? date, date)
         }
         tree.lastEdit = newest.map { min($0, Date()) }
+        return true
     }
 
     static func parseStatus(_ text: String) -> [FileChange] {

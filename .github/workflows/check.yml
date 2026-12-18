@@ -27,6 +27,8 @@ jobs:
           ./test.sh "$RUNNER_TEMP/fixtures"
       - name: Code in diffs is coloured correctly and safely
         run: ./Tests/syntax.sh
+      - name: Uncommitted changes don't flicker
+        run: bash Tests/status.sh "$RUNNER_TEMP/status"
       - name: Fetching changes nothing of yours
         run: bash Tests/fetch.sh "$RUNNER_TEMP/fetch"
       - name: Signatures are verified correctly

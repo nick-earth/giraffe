@@ -400,9 +400,12 @@ for lang in Syntax.all {
     for piece in pieces where !piece.isEmpty {
         let short = Array(String(repeating: piece, count: max(1, 1000 / piece.utf16.count)).utf16)
         let long = Array(String(repeating: piece, count: max(1, 8000 / piece.utf16.count)).utf16)
-        let a = time(short, lang), b = time(long, lang)
+        var a = time(short, lang), b = time(long, lang)
+        // 8 times the length should take about 8 times as long; a quadratic scan would take 64. A shared CI machine
+        // can stall in the middle of one measurement, so a line that looks slow is timed again (up to twice more) and
+        // fails only if it's slow every time.
+        for _ in 0..<2 where b > max(a, 0.00002) * 24 { a = min(a, time(short, lang)); b = min(b, time(long, lang)) }
         worst = max(worst, a)
-        // 8 times the length should take about 8 times as long; a quadratic scan would take 64.
         if b > max(a, 0.00002) * 24 { slow.append("\(piece.debugDescription) ×8 took \(Int(b / max(a, 1e-9)))×") }
         if a > 0.002 { slow.append("\(piece.debugDescription) took \(Int(a * 1e6)) µs for 1000 characters") }
     }
