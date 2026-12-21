@@ -1,6 +1,6 @@
 import Foundation
 
-/// Asks GitHub what it makes of a commit's signature, when this Mac can't tell. Off unless it's turned on in Settings.
+/// Asks GitHub what it makes of a commit's signature. Off unless it's turned on in Settings.
 /// GitHub is told the repository's name and the commit's hash, and nothing else: no sign-in, no cookies.
 actor GitHubCheck {
     struct Repository: Equatable { var owner: String; var name: String }
@@ -41,15 +41,21 @@ actor GitHubCheck {
         self.now = now; self.send = send
     }
 
-    /// Only a signature this Mac couldn't judge is worth asking about. What it did judge stands, good or bad.
+    /// A second opinion on a good signature, or the only one on a signature this Mac can't judge. If this Mac found
+    /// something wrong with it, that stands.
     static func canHelp(with signature: Signature) -> Bool {
-        signature.kind != .none && (signature.verdict == .untrusted || signature.verdict == .unchecked)
+        signature.kind != .none && [.good, .untrusted, .unchecked].contains(signature.verdict)
     }
+
+    /// What GitHub said about it earlier, if that still holds.
+    func remembered(_ commit: String, in repo: Repository) -> Answer? { known[Self.key(commit, repo)] }
+
+    private static func key(_ commit: String, _ repo: Repository) -> String { "\(repo.owner)/\(repo.name)/\(commit)".lowercased() }
 
     /// Nil if the question was dropped before there was an answer.
     func ask(about commit: String, in repo: Repository) async -> Answer? {
         guard let request = Self.request(for: commit, in: repo) else { return nil }
-        let key = "\(repo.owner)/\(repo.name)/\(commit)".lowercased()
+        let key = Self.key(commit, repo)
         if let answer = known[key] { return answer }
         if let when = unseen[key], now().timeIntervalSince(when) < Self.unseenFor { return .unseen }
         if let until = pausedUntil, now() < until { return .limited(until: until) }
@@ -155,8 +161,8 @@ extension GitHubCheck.Answer {
 
     var help: String {
         switch self {
-        case .verified: "GitHub says this signature belongs to the committer. That’s GitHub’s word: this Mac couldn’t check it."
-        case .unverified: "What GitHub says about this signature. This Mac couldn’t check it."
+        case .verified: "GitHub says this signature belongs to the committer, going by the keys on their account."
+        case .unverified: "What GitHub says about this signature."
         case .unseen: "The project is private, or this commit hasn’t been pushed."
         case .limited: "Without signing in, GitHub answers about 60 questions an hour."
         case .unreachable: "Select the commit again to try again."

@@ -5,6 +5,8 @@ struct ProjectView: View {
     @ObservedObject var model: ProjectModel
     @ObservedObject var fetches: FetchActivity
 
+    @State private var choosing = false
+
     var body: some View {
         VStack(spacing: 0) {
             if let repo = model.repo {
@@ -47,11 +49,17 @@ struct ProjectView: View {
             }
             ToolbarItem {
                 ControlGroup {
-                    Menu {
-                        Toggle("Remote Branches", isOn: $model.showRemotes)
-                        Toggle("Tags", isOn: $model.showTags)
-                    } label: { Label("Show in Graph", systemImage: "line.3.horizontal.decrease") }
+                    // Not a menu: that would close on every click, and only pass the click on once it had.
+                    Button { choosing.toggle() } label: { Label("Show in Graph", systemImage: "line.3.horizontal.decrease") }
                         .help("Choose what the graph shows")
+                        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Toggle("Remote Branches", isOn: $model.showRemotes)
+                                Toggle("Tags", isOn: $model.showTags)
+                            }
+                            .toggleStyle(.checkbox).padding(14)
+                            .onAppear { model.prepareChoices() }
+                        }
                     Button { model.panelShown.toggle() } label: { Label("Details", systemImage: "sidebar.trailing") }
                         .help("Show or hide branches and commit details")
                 }
@@ -314,10 +322,7 @@ struct CommitDetail: View {
                     if commit.byClaude { Label("with Claude", systemImage: "sparkle").labelStyle(TightLabel()).foregroundStyle(Color.claude) }
                 }
                 Text(commit.date.formatted(date: .abbreviated, time: .shortened) + " (\(commit.date.ago))")
-                if let signature = model.signature {
-                    SignatureLine(signature: signature)
-                    if askGitHub, GitHubCheck.canHelp(with: signature) { GitHubLine(commit: commit.id, repo: repo).id(commit.id) }
-                }
+                if let signature = model.signature { SignatureLines(signature: signature, commit: commit.id, repo: repo, asks: askGitHub).id(commit.id) }
                 VStack(alignment: .leading, spacing: 5) {
                     hash(commit.id) { Opener.copy(commit.id) }.help("Copy the full hash")
                     ForEach(Array(commit.parents.enumerated()), id: \.offset) { n, parent in
@@ -369,48 +374,69 @@ struct CommitDetail: View {
     }
 }
 
-/// What GitHub says about a signature this Mac couldn't judge. Always its own line, so it's clear who did the checking.
-struct GitHubLine: View {
+/// Whether a commit was signed with a key, and who vouches for it: this Mac, GitHub if it's asked, or both.
+struct SignatureLines: View {
+    var signature: Signature
     var commit: String
     var repo: Repo
-    @State private var answer: GitHubCheck.Answer?
+    var asks: Bool
+    @State private var gitHub = GitHub.unknown
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    var body: some View {
-        // Something has to be here from the start for the question to be asked.
-        VStack(alignment: .leading, spacing: 0) {
-            if let answer {
-                Label(answer.words, systemImage: answer == .verified ? "checkmark.seal.fill" : "seal").labelStyle(TightLabel())
-                    .foregroundStyle(answer == .verified ? Color.added : answer.isFinal ? .soft : .faint)
-                    .fixedSize(horizontal: false, vertical: true).help(answer.help)
-            }
-        }
-        .task {
-            // Going through the graph with the arrow keys shouldn't ask about every commit on the way.
-            try? await Task.sleep(for: .seconds(0.5))
-            guard !Task.isCancelled, let home = await Git.background({ [repo] in RepoReader.gitHub(repo) }), !Task.isCancelled else { return }
-            if let found = await GitHubCheck.shared.ask(about: commit, in: home), !Task.isCancelled { answer = found }
-        }
+    private enum GitHub: Equatable { case unknown, elsewhere, asking, said(GitHubCheck.Answer) }
+
+    private var asking: Bool { asks && GitHubCheck.canHelp(with: signature) }
+    /// What this Mac makes of it. Not being able to tell isn't worth saying while GitHub might, or once it has.
+    private var showsLocal: Bool {
+        guard asking, signature.verdict != .good else { return true }
+        switch gitHub { case .unknown, .asking, .said(.verified): return false; case .elsewhere, .said: return true }
     }
-}
 
-/// Whether a commit was signed with a key, and whether that key checks out here.
-struct SignatureLine: View {
-    var signature: Signature
     var body: some View {
         if signature.kind == .none {
             Label("Not signed", systemImage: "seal").labelStyle(TightLabel()).foregroundStyle(Color.faint)
         } else {
             VStack(alignment: .leading, spacing: 3) {
-                Label(words, systemImage: icon).labelStyle(TightLabel()).foregroundStyle(tint).fixedSize(horizontal: false, vertical: true)
+                if showsLocal {
+                    SignatureMark(words: words, icon: icon, tint: tint).transition(.opacity)
+                        .help(asks || signature.verdict == .good ? "Checked against the keys on this Mac."
+                              : "Checked against the keys on this Mac. GitHub keeps its own list, and Giraffe can ask it: see Settings.")
+                }
+                if asking {
+                    switch gitHub {
+                    case .unknown, .elsewhere: EmptyView()
+                    case .asking: SignatureMark(words: "Checking with GitHub…", tint: .soft)
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))   // gone at once, so it never overlaps the answer
+                    case .said(let answer):
+                        SignatureMark(words: answer.words + (showsLocal ? "" : ", signed with \(kind)"), icon: answer == .verified ? "checkmark.seal.fill" : "seal",
+                                      tint: answer == .verified ? .added : answer.isFinal ? .soft : .faint, arrives: !still && answer == .verified)
+                            .transition(.opacity)
+                            .help(answer.help + (showsLocal ? "" : " This Mac doesn’t have the key to check it."))
+                    }
+                }
                 if !signature.key.isEmpty {
                     Text(signature.key).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.faint)
-                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help("\(signature.kind.rawValue) key \(signature.key)")
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help("\(kind) key \(signature.key)")
                 }
             }
-            .help(signature.verdict == .unchecked || signature.verdict == .untrusted
-                  ? "Checked against the keys on this Mac. GitHub keeps its own list, and Giraffe can ask it: see Settings." : "Checked against the keys on this Mac.")
+            .task(id: asking) { await ask() }
         }
     }
+
+    private func ask() async {
+        gitHub = .unknown
+        guard asking else { return }
+        guard let home = await Git.background({ [repo] in RepoReader.gitHub(repo) }) else { gitHub = .elsewhere; return }
+        // An answer from earlier is simply there.
+        if let known = await GitHubCheck.shared.remembered(commit, in: home) { gitHub = .said(known); return }
+        guard !Task.isCancelled else { return }
+        withAnimation(still ? nil : .smooth(duration: 0.2)) { gitHub = .asking }
+        // Going through the graph with the arrow keys shouldn't ask about every commit on the way.
+        try? await Task.sleep(for: .seconds(0.5))
+        guard !Task.isCancelled, let answer = await GitHubCheck.shared.ask(about: commit, in: home), !Task.isCancelled else { return }
+        withAnimation(still ? nil : .smooth(duration: 0.35)) { gitHub = .said(answer) }
+    }
+
     private var kind: String { signature.kind.rawValue }
     private var words: String {
         switch signature.verdict {
@@ -427,6 +453,29 @@ struct SignatureLine: View {
     }
     private var tint: Color {
         switch signature.verdict { case .good: .added; case .bad, .revoked: .removed; case .expired: .edited; default: .soft }
+    }
+}
+
+/// One verdict on a signature. Without an icon it's still being worked out.
+struct SignatureMark: View {
+    var words: String
+    var icon: String?
+    var tint: Color
+    /// Springs in, for an answer someone was waiting for.
+    var arrives = false
+    @State private var landed = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Group {
+                if let icon { Image(systemName: icon).imageScale(.small).scaleEffect(arrives && !landed ? 0.3 : 1) }
+                else { ProgressView().controlSize(.mini).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+            }
+            .frame(width: 13)
+            Text(words).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(tint).accessibilityElement(children: .combine)
+        .onAppear { if arrives { withAnimation(.spring(duration: 0.5, bounce: 0.55)) { landed = true } } }
     }
 }
 

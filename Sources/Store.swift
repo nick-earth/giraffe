@@ -384,13 +384,16 @@ final class ProjectModel: ObservableObject {
     @Published var showAllMerged = false
     @Published var showRemoteList = false
     @Published var showRemotes = UserDefaults.standard.object(forKey: "remotes") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showRemotes, forKey: "remotes"); Task { await load() } }
+        didSet { UserDefaults.standard.set(showRemotes, forKey: "remotes"); refilter() }
     }
     @Published var showTags = UserDefaults.standard.object(forKey: "tags") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showTags, forKey: "tags"); Task { await load() } }
+        didSet { UserDefaults.standard.set(showTags, forKey: "tags"); refilter() }
     }
 
-    private var limit = 2000
+    private struct Shown: Hashable { var remotes: Bool, tags: Bool }
+    /// The open project's graph for each choice of what to show, so changing it takes no time. Emptied when the project changes.
+    private var ready: [Shown: GraphLayout] = [:]
+    private var limit = 2000 { didSet { ready = [:] } }
     private var loadStamp = 0
     private var detailStamp = 0
     private var scrollStamp = 0
@@ -420,7 +423,28 @@ final class ProjectModel: ObservableObject {
         guard new != repo else { return }
         if new.id != repo?.id { reset() }
         repo = new
+        ready = [:]
         Task { await load() }
+    }
+
+    /// Remote branches or tags were switched on or off.
+    private func refilter() {
+        guard let graph = ready[Shown(remotes: showRemotes, tags: showTags)] else { Task { await load() }; return }
+        loadStamp += 1   // anything still being read is for the old choice
+        loading = false
+        take(graph)
+    }
+
+    /// Reads the graph for the choices that aren't showing, when someone is about to choose.
+    func prepareChoices() {
+        guard let repo else { return }
+        let limit = limit
+        for choice in [true, false].flatMap({ r in [true, false].map { Shown(remotes: r, tags: $0) } }) where ready[choice] == nil {
+            Task {
+                let graph = await Git.background { RepoReader.graph(repo, limit: limit, remotes: choice.remotes, tags: choice.tags) }
+                if self.repo == repo, self.limit == limit { ready[choice] = graph }
+            }
+        }
     }
 
     private func load() async {
@@ -431,10 +455,15 @@ final class ProjectModel: ObservableObject {
         let graph = await Git.background { RepoReader.graph(repo, limit: limit, remotes: remotes, tags: tags) }
         guard stamp == loadStamp else { return }
         loading = false
+        ready[Shown(remotes: remotes, tags: tags)] = graph
+        take(graph)
+    }
+
+    private func take(_ graph: GraphLayout) {
         if graph != layout {
             layout = graph
             if let f = focused {
-                let rows = graph.rows(ofBranchAt: f.tip, trunkTip: repo.trunkTip)
+                let rows = graph.rows(ofBranchAt: f.tip, trunkTip: repo?.trunkTip)
                 focused = rows.isEmpty ? nil : Focus(title: f.title, tip: f.tip, rows: rows)
             }
             search(jump: false)
