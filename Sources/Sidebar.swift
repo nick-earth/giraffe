@@ -2,10 +2,15 @@ import SwiftUI
 
 struct Sidebar: View {
     @ObservedObject var store: Store
+    @ObservedObject private var groups: GroupStore
+    @State private var target: String?
+
+    init(store: Store) { self.store = store; groups = store.groups }
 
     var body: some View {
         VStack(spacing: 0) {
             list
+                .sheet(item: $groups.editing) { GroupEditor(groups: groups, draft: $0) }
             Divider()
             FetchBar(fetches: store.fetches)
             folders
@@ -14,15 +19,13 @@ struct Sidebar: View {
 
     private var list: some View {
         List(selection: $store.selection) {
-            Label("All Projects", systemImage: "square.stack.3d.up").tag(Store.overview)
+            Label("Needs You", systemImage: "tray").tag(Store.overview)
+                .badge(store.needs.filter { $0.kind != .stale }.count)
             let shown = store.filtered
-            ForEach(Store.sections(shown), id: \.title) { section in
-                Section(section.title) {
-                    ForEach(section.repos) { repo in
-                        SidebarRow(repo: repo, fetches: store.fetches, arrival: store.selection == repo.id ? nil : store.arrivals[repo.id]).tag(repo.id)
-                            .contextMenu { OpenMenuItems(path: repo.mainWorktree?.path ?? repo.path) }
-                    }
-                }
+            if groups.shown {
+                GroupSections(groups: groups, repos: shown, filtering: !store.filter.trimmingCharacters(in: .whitespaces).isEmpty, target: $target, addFolders: store.add) { row($0) }
+            } else {
+                ForEach(shown) { row($0) }
             }
             if shown.isEmpty, !store.filter.isEmpty {
                 Text("No project or branch matches “\(store.filter)”.").foregroundStyle(.secondary).font(.callout)
@@ -38,11 +41,23 @@ struct Sidebar: View {
                     Button { store.filter = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear filter")
                 }
+                GroupsToggle(groups: groups)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
             .padding(.horizontal, 12).padding(.bottom, 8)
         }
+    }
+
+    private func row(_ repo: Repo) -> some View {
+        SidebarRow(repo: repo, fetches: store.fetches, arrival: store.selection == repo.id ? nil : store.arrivals[repo.id])
+            .contextMenu {
+                GroupMenu(groups: groups, project: repo.id)
+                Divider()
+                OpenMenuItems(path: repo.mainWorktree?.path ?? repo.path)
+            }
+            .draggable(DraggedProject(id: repo.id)) { Text(repo.name).fontWeight(.medium).padding(6) }
+            .tag(repo.id)
     }
 
     private var folders: some View {

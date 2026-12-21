@@ -8,11 +8,7 @@ struct ProjectView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let repo = model.repo {
-                FetchLine(fetches: fetches, id: repo.id)
                 if repo.worktrees.count > 0 { Checkouts(model: model, repo: repo) }
-                if let news = store.arrivals[repo.id] {
-                    ArrivalBanner(arrival: news, show: { model.reveal(arrived: news.newest); store.markSeen(repo.id) }, dismiss: { store.markSeen(repo.id) })
-                }
                 if model.focused != nil || model.matches != nil { statusBar }
                 Divider().overlay(Color.hairline)
                 if repo.failure != nil || (model.layout.rows.isEmpty && !model.loading) {
@@ -22,10 +18,11 @@ struct ProjectView: View {
                 } else {
                     // One split view throughout, so opening a diff keeps the graph's place.
                     VSplitView {
-                        GraphScroll(model: model, tick: store.tick).frame(minHeight: 140, maxHeight: .infinity)
+                        GraphScroll(model: model, fresh: store.arrivals[repo.id]?.ids ?? [], tick: store.tick).frame(minHeight: 140, maxHeight: .infinity)
                         if let file = model.file { DiffPane(model: model, file: file).frame(minHeight: 160, idealHeight: 340, maxHeight: .infinity) }
                     }
                 }
+                StatusLine(store: store, fetches: fetches, repo: repo)
             }
         }
         .background(Color.canvas)
@@ -37,40 +34,32 @@ struct ProjectView: View {
             Inspector(model: model).inspectorColumnWidth(min: 270, ideal: 320, max: 480)
         }
         .toolbar {
-            ToolbarItemGroup {
-                Menu {
-                    Toggle("Remote Branches", isOn: $model.showRemotes)
-                    Toggle("Tags", isOn: $model.showTags)
-                } label: { Label("Show in Graph", systemImage: "eye") }
-                    .help("Choose what the graph shows")
-                if let repo = model.repo {
-                    Menu {
-                        Button("Fetch This Project") { Task { await store.fetch(repo.id) } }.disabled(repo.remotes.isEmpty)
-                        Button("Fetch All Projects") { store.fetchAll() }
-                        Divider()
-                        Toggle("Fetch Automatically", isOn: $store.autoFetch)
-                        Text("This project every 5 minutes, others every 30")
-                    } label: { Label("Fetch", systemImage: "arrow.down.circle") } primaryAction: { Task { await store.fetch(repo.id) } }
-                        .disabled(store.fetching.contains(repo.id))
-                        .help(repo.remotes.isEmpty ? "This project has no remote to fetch from" : "Get coworkers’ new commits. Your files and branches stay as they are.")
-                    Menu { OpenMenuItems(path: repo.mainWorktree?.path ?? repo.path) } label: { Label("Open Project", systemImage: "arrow.up.forward.app") }
-                        .help("Open this project in another app")
+            if let repo = model.repo {
+                ToolbarItem {
+                    ControlGroup {
+                        Button { Task { await store.fetch(repo.id) } } label: { Label("Fetch", systemImage: "arrow.triangle.2.circlepath") }
+                            .disabled(repo.remotes.isEmpty || store.fetching.contains(repo.id))
+                            .help(repo.remotes.isEmpty ? "This project has no remote to fetch from" : "Fetch now. Gets coworkers’ new commits; your files and branches stay as they are.")
+                        Menu { OpenMenuItems(path: repo.mainWorktree?.path ?? repo.path) } label: { Label("Open Project", systemImage: "arrow.up.forward.square") }
+                            .help("Open this project in another app")
+                    }
                 }
-                Button { model.panelShown.toggle() } label: { Label("Details", systemImage: "sidebar.trailing") }
-                    .help("Show or hide branches and commit details")
+            }
+            ToolbarItem {
+                ControlGroup {
+                    Menu {
+                        Toggle("Remote Branches", isOn: $model.showRemotes)
+                        Toggle("Tags", isOn: $model.showTags)
+                    } label: { Label("Show in Graph", systemImage: "line.3.horizontal.decrease") }
+                        .help("Choose what the graph shows")
+                    Button { model.panelShown.toggle() } label: { Label("Details", systemImage: "sidebar.trailing") }
+                        .help("Show or hide branches and commit details")
+                }
             }
         }
     }
 
-    /// The remote's branches are only as fresh as the last fetch, so say when that was.
-    private var subtitle: String {
-        guard let repo = model.repo else { return "" }
-        let path = (repo.path as NSString).abbreviatingWithTildeInPath
-        guard !repo.remotes.isEmpty else { return path }
-        if store.fetching.contains(repo.id) { return path + "  ·  " + (fetches.progress[repo.id]?.text ?? "waiting to fetch…") }
-        if let problem = store.fetchProblems[repo.id] { return path + "  ·  " + problem.text }
-        return path + "  ·  " + (repo.lastFetch.map { "last fetched \($0.ago)" } ?? "not fetched since it was cloned")
-    }
+    private var subtitle: String { ((model.repo?.path ?? "") as NSString).abbreviatingWithTildeInPath }
 
     private var statusBar: some View {
         HStack(spacing: 10) {
@@ -281,6 +270,7 @@ struct CommitDetail: View {
     @ObservedObject var model: ProjectModel
     var repo: Repo
     var commit: Commit
+    @AppStorage("askGitHub") private var askGitHub = false
 
     var body: some View {
         ScrollView {
@@ -324,7 +314,10 @@ struct CommitDetail: View {
                     if commit.byClaude { Label("with Claude", systemImage: "sparkle").labelStyle(TightLabel()).foregroundStyle(Color.claude) }
                 }
                 Text(commit.date.formatted(date: .abbreviated, time: .shortened) + " (\(commit.date.ago))")
-                if let signature = model.signature { SignatureLine(signature: signature) }
+                if let signature = model.signature {
+                    SignatureLine(signature: signature)
+                    if askGitHub, GitHubCheck.canHelp(with: signature) { GitHubLine(commit: commit.id, repo: repo).id(commit.id) }
+                }
                 VStack(alignment: .leading, spacing: 5) {
                     hash(commit.id) { Opener.copy(commit.id) }.help("Copy the full hash")
                     ForEach(Array(commit.parents.enumerated()), id: \.offset) { n, parent in
@@ -376,6 +369,30 @@ struct CommitDetail: View {
     }
 }
 
+/// What GitHub says about a signature this Mac couldn't judge. Always its own line, so it's clear who did the checking.
+struct GitHubLine: View {
+    var commit: String
+    var repo: Repo
+    @State private var answer: GitHubCheck.Answer?
+
+    var body: some View {
+        // Something has to be here from the start for the question to be asked.
+        VStack(alignment: .leading, spacing: 0) {
+            if let answer {
+                Label(answer.words, systemImage: answer == .verified ? "checkmark.seal.fill" : "seal").labelStyle(TightLabel())
+                    .foregroundStyle(answer == .verified ? Color.added : answer.isFinal ? .soft : .faint)
+                    .fixedSize(horizontal: false, vertical: true).help(answer.help)
+            }
+        }
+        .task {
+            // Going through the graph with the arrow keys shouldn't ask about every commit on the way.
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled, let home = await Git.background({ [repo] in RepoReader.gitHub(repo) }), !Task.isCancelled else { return }
+            if let found = await GitHubCheck.shared.ask(about: commit, in: home), !Task.isCancelled { answer = found }
+        }
+    }
+}
+
 /// Whether a commit was signed with a key, and whether that key checks out here.
 struct SignatureLine: View {
     var signature: Signature
@@ -391,13 +408,13 @@ struct SignatureLine: View {
                 }
             }
             .help(signature.verdict == .unchecked || signature.verdict == .untrusted
-                  ? "Checked against the keys on this Mac. GitHub keeps its own list, so it may show this commit as verified." : "Checked against the keys on this Mac.")
+                  ? "Checked against the keys on this Mac. GitHub keeps its own list, and Giraffe can ask it: see Settings." : "Checked against the keys on this Mac.")
         }
     }
     private var kind: String { signature.kind.rawValue }
     private var words: String {
         switch signature.verdict {
-        case .good: signature.signer.isEmpty ? "Verified, signed with \(kind)" : "Verified, signed by \(signature.signer)"
+        case .good: signature.signer.isEmpty ? "Verified on this Mac, signed with \(kind)" : "Verified on this Mac, signed by \(signature.signer)"
         case .untrusted: "Signed with \(kind), by a key this Mac doesn’t know"
         case .unchecked: "Signed with \(kind), can’t be checked on this Mac"
         case .expired: "Signed with \(kind), but it has expired"

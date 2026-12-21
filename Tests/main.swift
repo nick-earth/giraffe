@@ -86,7 +86,6 @@ for f in found {
     let ms = Int(-t.timeIntervalSinceNow * 1000)
     let g = RepoReader.graph(repo, limit: 20000)
     verify(g, repo.name)
-    verify(repo.mini, repo.name + " (mini)")
     print("        \(repo.group)|\(repo.currentLabel) default=\(repo.defaultBranch ?? "-") local=\(repo.locals.count) wt=\(repo.worktrees.count) dirty=\(repo.dirtyCount) unmerged=\(repo.unmerged.map(\.name)) stash=\(repo.stashes.count) op=\(repo.worktrees.compactMap(\.operation)) claude=\(repo.claudeSeen?.ago ?? "-") \(ms)ms \(repo.failure ?? "")")
     if args.contains("-v") {
         for (i, r) in g.rows.prefix(40).enumerated() {

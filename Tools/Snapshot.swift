@@ -45,12 +45,24 @@ enum Snapshot {
                 await step("my-push"); report("after my own push")
                 await step("coworker"); report("pushed, not fetched")
                 store.fetchAll(); await wait(3); report("fetched"); await shot("2g-news")
-                let id = repo.id, newest = store.arrivals[id]?.newest
-                if let newest { store.project.reveal(arrived: newest); store.markSeen(id); await wait(0.8) }
-                print("show goes to:", store.project.selected?.subject ?? "nothing"); report("after Show"); await shot("2h-shown")
+                await wait(5); await shot("2h-settled")
+                store.markSeen(repo.id); await wait(1); report("after a minute"); await shot("2h-seen")
                 store.selection = Store.overview; await shot("2i-overview")
                 store.selection = store.arrivals.keys.first; await wait(0.8); report("other project open"); await shot("2j-other")
                 store.selection = Store.overview; await wait(0.5); report("after leaving it")
+                exit(0)
+            }
+            if env["GIRAFFE_GROUPS"] == "1" {   // the sidebar arranged by group
+                let g = store.groups; g.saved = ProjectGroups(); g.shown = true; await shot("2k-no-groups")
+                for (name, colour, symbol, inside) in [("Herd", 1, "leaf.fill", ["herd-web", "herd-api", "adoptions"]), ("Side projects", 6, "gamecontroller.fill", ["neck-and-neck", "feeder-cam"]), ("Someday", 4, "folder.fill", [])] {
+                    let group = ProjectGroup(name: name, colour: colour, symbol: symbol); g.saved.save(group)
+                    for repo in store.repos where inside.contains(repo.name) { g.saved.assign(repo.id, to: group.id) }
+                }
+                await shot("2l-groups")
+                store.filter = "her"; await shot("2m-groups-filtered"); store.filter = ""
+                g.saved.collapsed = [g.saved.groups[1].id]; await shot("2n-groups-collapsed")
+                g.new(); await shot("2o-new-group"); if let sheet = window.attachedSheet { save(sheet, "\(out)/\(prefix)2p-editor.png") }
+                g.editing = nil; g.saved = ProjectGroups(); g.shown = false
                 exit(0)
             }
             if env["GIRAFFE_FETCH"] == "1" {   // pretend fetches at different stages
@@ -162,11 +174,9 @@ enum Snapshot {
             try? push.run(); while push.isRunning { await wait(0.05) }
             mark("Fetch what\u{2019}s new"); Task { await store.fetch(repo.id) }
             let asked = Date(); while store.arrivals[repo.id] == nil, -asked.timeIntervalSinceNow < 8 { await wait(0.05) }
-            await wait(1.8)
-            if let news = store.arrivals[repo.id] { p.reveal(arrived: news.newest); store.markSeen(repo.id) }
-            await wait(2.4); p.clearSelection(); await wait(0.4)
+            await wait(5)
         }
-        mark("All your projects"); store.selection = Store.overview; await wait(3)                                    // every project at once
+        mark("What needs you"); store.selection = Store.overview; await wait(3)                                    // every project at once
         let frames = await camera.stop()
         print("filmed \(frames) frames in \(Int(-start.timeIntervalSinceNow))s")
     }

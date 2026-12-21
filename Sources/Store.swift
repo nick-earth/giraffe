@@ -10,7 +10,7 @@ final class FetchActivity: ObservableObject {
     /// Counts since fetching was last idle, for "12 of 50".
     @Published private(set) var total = 0
     @Published private(set) var done = 0
-    private var active = Set<String>()
+    private(set) var active = Set<String>()
 
     func add(_ id: String) { if active.isEmpty { total = 0; done = 0 }; active.insert(id); total += 1 }
     func update(_ id: String, _ value: Fetcher.Progress) { if active.contains(id) { progress[id] = value } }
@@ -50,8 +50,11 @@ final class Store: ObservableObject {
     /// Where each remote branch was when the project was last looked at, kept only while something is new.
     private var lastSeen: [String: Set<String>] = [:]
     private var fetchTried: [String: Date] = [:]
+    /// Heartbeats the open project's new commits have been on screen for.
+    private var watchedFor = 0
 
     let project = ProjectModel()
+    let groups = GroupStore()
     let gitMissing = Git.executable == nil
 
     private var found: [String: Scanner.Found] = [:]
@@ -133,9 +136,9 @@ final class Store: ObservableObject {
             repo = await read()
         }
         if found[id] != nil {
-            let old = known[id]
-            if old != repo { known[id] = repo; publishSoon() }
-            if let old, let repo { await noticeArrivals(old, repo) }
+            // What's new comes first, so the graph knows which rows to reveal when it gets them.
+            if let old = known[id], let repo { await noticeArrivals(old, repo) }
+            if found[id] != nil, known[id] != repo { known[id] = repo; publishSoon() }
             if repo == nil { found[id] = nil }
         }
         // A busy build folder shouldn't keep a slow project refreshing back to back.
@@ -161,6 +164,7 @@ final class Store: ObservableObject {
 
     func markSeen(_ id: String) {
         lastSeen[id] = nil
+        watchedFor = 0
         if arrivals[id] != nil { withAnimation(.snappy) { arrivals[id] = nil } }
     }
 
@@ -213,6 +217,9 @@ final class Store: ObservableObject {
         var touched = Set<String>(), stranger = false
         for path in paths {
             if let owner = owners.filter({ path.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) {
+                // A fetch writes to .git as it goes and refreshes once it's done. Reading half-way through would show
+                // new commits before it's known that they're new.
+                if fetching.contains(owner.id), path.hasPrefix(owner.id + "/") { continue }
                 touched.insert(owner.id)
             } else if path.contains("/.git/") || path.hasSuffix(".git/HEAD/") {
                 stranger = true
@@ -231,6 +238,11 @@ final class Store: ObservableObject {
     private func heartbeat() async {
         tick = Date()
         fetchDue()
+        // New commits stop glowing once the project has been open in front of someone for about a minute.
+        if let id = selection, arrivals[id] != nil, NSApp.isActive {
+            watchedFor += 1
+            if watchedFor > 3 { markSeen(id) }
+        }
         let trees = known.values.flatMap { repo in repo.worktrees.map { (repo.id, $0.path) } }
         let seen = await Git.background { trees.map { ($0.0, $0.1, ClaudeActivity.lastSeen(in: $0.1)) } }
         var changed = false
@@ -261,18 +273,20 @@ final class Store: ObservableObject {
 
     func fetchAll() { for id in known.keys { Task { await fetch(id) } } }
 
+    /// When a project is next due to be fetched by itself. Nil if that's off or there's nowhere to fetch from.
+    func nextFetch(_ repo: Repo) -> Date? {
+        guard autoFetch, !repo.remotes.isEmpty else { return nil }
+        let last = max(repo.lastFetch ?? .distantPast, fetchTried[repo.id] ?? .distantPast)
+        // Something that needs a person won't fix itself, so ask far less often.
+        let stuck = fetchProblems[repo.id].map { $0 != .unreachable } ?? false
+        return last.addingTimeInterval((repo.id == selection ? 5 : 30) * 60 * (stuck ? 12 : 1))
+    }
+
     /// The open project every 5 minutes, the rest every half hour and only a couple at a time.
     private func fetchDue() {
-        guard autoFetch else { return }
-        func due(_ repo: Repo, _ minutes: Double) -> Bool {
-            guard !repo.remotes.isEmpty, !fetching.contains(repo.id) else { return false }
-            let last = max(repo.lastFetch ?? .distantPast, fetchTried[repo.id] ?? .distantPast)
-            // Something that needs a person won't fix itself, so ask far less often.
-            let stuck = fetchProblems[repo.id].map { $0 != .unreachable } ?? false
-            return -last.timeIntervalSinceNow > minutes * 60 * (stuck ? 12 : 1)
-        }
-        var next = repos.filter { $0.id != selection && due($0, 30) }.prefix(2).map(\.id)
-        if let id = selection, let open = known[id], due(open, 5) { next.append(id) }
+        func due(_ repo: Repo) -> Bool { !fetching.contains(repo.id) && nextFetch(repo).map { $0 <= Date() } ?? false }
+        var next = repos.filter { $0.id != selection && due($0) }.prefix(2).map(\.id)
+        if let id = selection, let open = known[id], due(open) { next.append(id) }
         for id in next { Task { await fetch(id) } }
     }
 
@@ -287,51 +301,18 @@ final class Store: ObservableObject {
         }
     }
 
-    static func sections(_ repos: [Repo]) -> [(title: String, repos: [Repo])] {
-        let names = ["Today", "This week", "This month", "Earlier", "No commits yet"]
-        let calendar = Calendar.current
-        let groups = Dictionary(grouping: repos) { repo -> Int in
-            guard let date = repo.lastActivity else { return 4 }
-            if calendar.isDateInToday(date) { return 0 }
-            let days = -date.timeIntervalSinceNow / 86400
-            return days < 7 ? 1 : days < 30 ? 2 : 3
+    var needs: [Need] { Need.all(in: repos) }
+
+    /// Goes to it: uncommitted changes open, and a branch lights up on its own.
+    func open(_ need: Need) {
+        guard let repo = known[need.repo] else { return }
+        selection = repo.id
+        if let tree = repo.worktrees.first(where: { $0.path == need.worktree }) { project.reveal(tree) }
+        else if let ref = repo.locals.first(where: { $0.name == need.place }) {
+            // What's waiting to be pulled is only on the remote's copy of the branch.
+            let remote = need.kind == .unpulled ? repo.refs.first { $0.kind == .remote && $0.name == ref.upstream } : nil
+            project.focus(remote ?? ref)
         }
-        return names.indices.compactMap { i in groups[i].map { (names[i], $0) } }
-    }
-
-    /// One place work is going on: a checkout, or a branch nobody has checked out.
-    struct Work: Identifiable {
-        var repo: Repo
-        var worktree: Worktree?
-        var branch: Ref?
-        var date: Date
-        var id: String { repo.id + "|" + (worktree?.path ?? "") + "|" + (branch?.name ?? "") }
-    }
-
-    /// Recent work across every project, newest first.
-    var latestWork: [Work] {
-        var all: [Work] = []
-        for repo in repos {
-            for tree in repo.worktrees where !tree.missing {
-                let branch = repo.locals.first { $0.name == (tree.branch ?? tree.rebasing) }
-                let ahead = branch.flatMap { repo.divergence[$0.name]?.ahead } ?? 0
-                let live = tree.claudeSeen?.isLive == true
-                guard tree.isDirty || live || tree.operation != nil || (ahead > 0 && branch?.name != repo.defaultBranch) else { continue }
-                let dates = [tree.lastEdit, branch?.date, tree.claudeSeen].compactMap { $0 }
-                if let date = dates.max() { all.append(Work(repo: repo, worktree: tree, branch: branch, date: date)) }
-            }
-            for ref in repo.unmerged where repo.worktree(for: ref.name) == nil && !repo.worktrees.contains(where: { $0.rebasing == ref.name }) {
-                all.append(Work(repo: repo, worktree: nil, branch: ref, date: ref.date))
-            }
-        }
-        all.sort { $0.date > $1.date }
-        let recent = all.prefix { -$0.date.timeIntervalSinceNow < 86400 * 14 }
-        return Array((recent.count >= 3 ? recent : all.prefix(3)).prefix(12))
-    }
-
-    func open(_ work: Work) {
-        selection = work.repo.id
-        if let tree = work.worktree { project.reveal(tree) } else if let ref = work.branch { project.focus(ref) }
     }
 
     // MARK: Quick open
@@ -520,14 +501,6 @@ final class ProjectModel: ObservableObject {
         guard let i = layout.index[id] else { return }
         select(layout.rows[i].commit)
         scrollTo(i)
-    }
-
-    /// Goes to a commit that may only just have arrived, or may be on a hidden remote branch.
-    func reveal(arrived id: String) {
-        focused = nil
-        if layout.index[id] != nil { select(id: id); return }
-        waiting = { [weak self] in self?.select(id: id) }
-        if !showRemotes { showRemotes = true } else { Task { await load() } }
     }
 
     func open(_ change: FileChange) {

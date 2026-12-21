@@ -12,6 +12,7 @@ struct GiraffeApp: App {
     @StateObject private var store = Store()
     @ObservedObject private var updater = Updater.shared
     @AppStorage("syntax") private var colourCode = true
+    @AppStorage("animateNew") private var animateNew = true
 
     var body: some Scene {
         Window("Giraffe", id: "main") {
@@ -37,7 +38,7 @@ struct GiraffeApp: App {
                 Button("Go to Project or Branch…") { store.quickOpen.toggle() }.keyboardShortcut("k").disabled(store.repos.isEmpty)
             }
             CommandGroup(before: .sidebar) {
-                Button("All Projects") { store.selection = Store.overview }.keyboardShortcut("0")
+                Button("Needs You") { store.selection = Store.overview }.keyboardShortcut("0")
                 Button("Show or Hide Details") { store.project.panelShown.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
                 Button("Refresh") { Task { await store.scan() } }.keyboardShortcut("r")
                 Divider()
@@ -47,9 +48,43 @@ struct GiraffeApp: App {
                 Toggle("Fetch Automatically", isOn: $store.autoFetch)
                 Divider()
                 Toggle("Colour Code in Diffs", isOn: $colourCode)
+                Toggle("Animate New Commits", isOn: $animateNew)
                 Divider()
             }
         }
+        Settings { SettingsView(store: store) }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var store: Store
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage("syntax") private var colourCode = true
+    @AppStorage("animateNew") private var animateNew = true
+    @AppStorage("askGitHub") private var askGitHub = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $store.autoFetch) {
+                    Text("Fetch automatically")
+                    Text("The open project every 5 minutes, the others every 30.")
+                }
+                Toggle(isOn: $animateNew) {
+                    Text("Animate new commits")
+                    Text("They unfold into the graph and glow. When off, they appear straight away with a still tint.")
+                }
+            }
+            Section { Toggle("Colour code in diffs", isOn: $colourCode) }
+            Section {
+                Toggle(isOn: $askGitHub) {
+                    Text("Check signatures with GitHub")
+                    Text("When this Mac can’t check the signed commit you’re viewing, asks GitHub, sending the repository’s name and the commit’s hash. Public projects on GitHub only.")
+                }
+            }
+            Section { Toggle("Check for updates automatically", isOn: Binding(get: { updater.automatic == true }, set: { updater.automatic = $0 })) }
+        }
+        .formStyle(.grouped).frame(width: 440).fixedSize()
     }
 }
 
@@ -75,7 +110,7 @@ struct RootView: View {
                                 } description: { Text("Giraffe looked up to five folders deep in \(store.roots.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", ")).") }
                                     actions: { Button("Add Folder…") { store.chooseFolder() } }
                             }
-                        } else { Overview(store: store) }
+                        } else { NeedsView(store: store) }
                     } else { ProjectView(store: store, model: store.project, fetches: store.fetches) }
                 }
             }

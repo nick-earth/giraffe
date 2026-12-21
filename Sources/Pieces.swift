@@ -109,67 +109,6 @@ struct QuietButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Surface(configuration: configuration, selected: selected, fill: fill) }
 }
 
-/// The project's recent history on its side: oldest left, newest right, trunk along the bottom.
-/// Short histories sit next to the project's name; long ones show their newest end.
-struct MiniGraph: View {
-    var layout: GraphLayout
-    static let step: CGFloat = 13, lane: CGFloat = 9, maxLanes = 6
-
-    static func height(_ layout: GraphLayout) -> CGFloat { CGFloat(min(layout.laneCount, maxLanes) - 1) * lane + 18 }
-
-    var body: some View {
-        Canvas { context, size in
-            let rows = layout.rows
-            guard !rows.isEmpty else { return }
-            if CGFloat(rows.count) * Self.step > size.width || layout.truncated {
-                context.clipToLayer { $0.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(colors: [.clear, .black]), startPoint: .zero, endPoint: CGPoint(x: 70, y: 0))) }
-            }
-            let end = min(size.width, CGFloat(rows.count - 1) * Self.step + 20)
-            func x(_ i: Int) -> CGFloat { end - 10 - CGFloat(i) * Self.step }
-            func y(_ col: Int) -> CGFloat { size.height - 9 - CGFloat(min(col, Self.maxLanes - 1)) * Self.lane }
-            func color(_ strand: Int) -> Color {
-                let s = layout.strands[strand]
-                return Color(nsColor: Theme.color(s)).opacity(s.live ? 1 : 0.5)
-            }
-            func draw(_ path: Path, _ line: GraphLayout.Line) {
-                context.stroke(path, with: .color(color(line.strand)),
-                               style: StrokeStyle(lineWidth: line.strand == 0 ? 2.2 : 1.6, lineCap: .round, dash: line.dashed ? [2, 2.5] : []))
-            }
-            let half = Self.step / 2
-            for (i, row) in rows.enumerated() where x(i) > -Self.step {
-                let cx = x(i), cy = y(row.col)
-                func flat(_ line: GraphLayout.Line, _ a: CGFloat, _ b: CGFloat) {
-                    draw(Path { $0.move(to: CGPoint(x: a, y: y(line.col))); $0.addLine(to: CGPoint(x: b, y: y(line.col))) }, line)
-                }
-                for line in row.through { flat(line, cx + half, cx - half) }
-                if let line = row.top { flat(line, cx + half, cx) }
-                if let line = row.bottom { flat(line, cx, cx - half) }
-                func curve(_ line: GraphLayout.Line, _ end: CGFloat) {
-                    let ly = y(line.col)
-                    draw(Path {
-                        $0.move(to: CGPoint(x: cx, y: cy))
-                        $0.addCurve(to: CGPoint(x: end, y: ly), control1: CGPoint(x: cx, y: ly), control2: CGPoint(x: cx, y: ly))
-                    }, line)
-                }
-                for line in row.joins { curve(line, cx + half) }
-                for line in row.splits { curve(line, cx - half) }
-            }
-            for (i, row) in rows.enumerated() where x(i) > -Self.step {
-                let center = CGPoint(x: x(i), y: y(row.col)), ink = color(row.strand)
-                func disc(_ r: CGFloat) -> Path { Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)) }
-                if case .wip = row.commit.kind {
-                    context.fill(disc(4.6), with: .color(.canvas))
-                    context.stroke(disc(4), with: .color(ink), style: StrokeStyle(lineWidth: 1.3, dash: [1.8, 1.5]))
-                    context.fill(disc(1.5), with: .color(ink))
-                } else {
-                    context.fill(disc(row.commit.isMerge ? 2 : 3.1), with: .color(ink))
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 struct OpenMenuItems: View {
     var path: String
     var body: some View {
@@ -196,30 +135,8 @@ struct FetchRing: View {
             }
         }
         .frame(width: 12, height: 12)
-        .help(progress.text.prefix(1).uppercased() + progress.text.dropFirst())
+        .help(progress.text.capitalizedFirst)
         .accessibilityLabel(progress.text)
-    }
-}
-
-/// A thin line across the top of a project while it fetches. Always takes its 2 points, so nothing jumps.
-struct FetchLine: View {
-    @ObservedObject var fetches: FetchActivity
-    var id: String
-    var body: some View {
-        GeometryReader { space in
-            if let now = fetches.progress[id] {
-                if let fraction = now.fraction {
-                    Rectangle().fill(Color.accentColor).frame(width: space.size.width * max(0.02, fraction)).animation(.easeOut(duration: 0.2), value: fraction)
-                } else {
-                    // Runs off the clock, because there is no number to follow yet.
-                    TimelineView(.animation) { time in
-                        let t = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                        Rectangle().fill(Color.accentColor).frame(width: space.size.width * 0.25).offset(x: space.size.width * (t * 1.25 - 0.25))
-                    }
-                }
-            }
-        }
-        .frame(height: 2).clipped().accessibilityHidden(true)
     }
 }
 
@@ -230,29 +147,5 @@ struct NewDot: View {
         Circle().fill(Color.accentColor).frame(width: 8, height: 8)
             .help(arrival.text).accessibilityLabel(arrival.text)
             .transition(.scale.combined(with: .opacity))
-    }
-}
-
-/// Slides in over the open project when someone else's commits arrive.
-struct ArrivalBanner: View {
-    var arrival: Arrival
-    var show: () -> Void
-    var dismiss: () -> Void
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "arrow.down.circle.fill").font(.system(size: 15)).foregroundStyle(Color.accentColor)
-                .symbolEffect(.bounce, value: arrival.newest)
-            Text(arrival.text).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            Button("Show", action: show)
-            Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.borderless).foregroundStyle(Color.soft)
-                .help("Dismiss").accessibilityLabel("Dismiss")
-        }
-        .font(.system(size: 12.5)).controlSize(.small)
-        .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-        .padding(.horizontal, 14).padding(.bottom, 10)
-        .transition(.move(edge: .top).combined(with: .opacity))
-        .accessibilityElement(children: .contain)
     }
 }
