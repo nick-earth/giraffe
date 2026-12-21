@@ -104,6 +104,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>© 2026 nick.earth · Free and open source (MIT)</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- a project being dragged between the sidebar's groups -->
+  <key>UTExportedTypeDeclarations</key><array><dict>
+    <key>UTTypeIdentifier</key><string>earth.nick.giraffe.project</string>
+    <key>UTTypeDescription</key><string>Giraffe project</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  </dict></array>
 </dict></plist>
 PLIST
 # The hardened runtime stops other programs tampering with the app while it runs. Apple also requires it for notarizing.

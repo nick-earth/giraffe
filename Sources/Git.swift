@@ -392,7 +392,7 @@ enum RepoReader {
     private static let sep = "\u{1f}"
 
     /// `previous` is what was read last time, kept for any checkout git can't read right now.
-    static func summary(_ found: Scanner.Found, previous: Repo? = nil, miniLimit: Int = 46) -> Repo {
+    static func summary(_ found: Scanner.Found, previous: Repo? = nil) -> Repo {
         let parent = (found.path as NSString).deletingLastPathComponent
         let root = Scanner.canonical(found.root)
         var name = (found.path as NSString).lastPathComponent
@@ -413,7 +413,6 @@ enum RepoReader {
         let times = repo.locals.map(\.date) + repo.worktrees.flatMap { [$0.lastEdit, $0.claudeSeen].compactMap { $0 } }
         repo.lastActivity = (times.max() ?? refs.map(\.date).max()).map { min($0, Date()) }
         repo.lastFetch = readLastFetch(found.gitDir)
-        repo.mini = graph(repo, limit: miniLimit)
         return repo
     }
 
@@ -670,11 +669,11 @@ enum RepoReader {
         let args = ["log", "--ignore-missing", "--format=%H%x00%aN"] + Set(moved.map(\.target)).sorted() + ["--not"] + before.sorted() + ["--branches", "--"]
         guard let text = Git.text(args, in: repo.id) else { return nil }
         let lines = text.split(separator: "\n").map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).map(String.init) }
-        guard let newest = lines.first?.first else { return nil }
+        guard !lines.isEmpty else { return nil }
         var authors: [String] = []
         for line in lines where line.count == 2 && !authors.contains(line[1]) { authors.append(line[1]) }
         let ids = Set(lines.compactMap(\.first))
-        return Arrival(count: lines.count, authors: authors, branches: moved.filter { ids.contains($0.target) }.map(\.shortName).sorted(), newest: newest)
+        return Arrival(count: lines.count, authors: authors, branches: moved.filter { ids.contains($0.target) }.map(\.shortName).sorted(), ids: ids)
     }
 
     /// Looks for a signature in the commit itself, then checks it against this Mac's keys.
@@ -706,6 +705,14 @@ enum RepoReader {
         result.signer = parts[1]
         result.key = parts[2].isEmpty ? parts[3] : parts[2]
         return result
+    }
+
+    /// Where the project lives on GitHub, if it does. Goes by "origin" first.
+    static func gitHub(_ repo: Repo) -> GitHubCheck.Repository? {
+        for remote in repo.remotes.sorted(by: { $0 == "origin" && $1 != "origin" }) {
+            if let address = Git.text(["remote", "get-url", "--", remote], in: repo.id), let found = GitHubCheck.repository(at: address) { return found }
+        }
+        return nil
     }
 
     static func message(of id: String, in dir: String) -> String {

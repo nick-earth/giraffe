@@ -27,7 +27,7 @@ struct Arrival: Equatable {
     /// Most recent first.
     var authors: [String]
     var branches: [String]
-    var newest: String
+    var ids: Set<String>
 
     var text: String {
         let who = switch authors.count {
@@ -136,7 +136,6 @@ struct Repo: Identifiable, Equatable {
     var remotes: [String] = []
     /// When anything last fetched. Nil if there's no record of it.
     var lastFetch: Date?
-    var mini = GraphLayout()
     var failure: String?
 
     /// Commits fetched from the remote that local branches don't have yet.

@@ -3,7 +3,10 @@ import SwiftUI
 
 struct GraphScroll: NSViewRepresentable {
     @ObservedObject var model: ProjectModel
+    /// Commits that have just arrived from the remote.
+    var fresh: Set<String>
     var tick: Date
+    @AppStorage("animateNew") private var animate = true
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -23,7 +26,7 @@ struct GraphScroll: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        (scroll.documentView as? GraphView)?.update()
+        (scroll.documentView as? GraphView)?.update(fresh: fresh, animate: animate)
     }
 }
 
@@ -45,6 +48,38 @@ final class GraphView: NSView {
     private var manyAuthors = false
     private var checkouts: [String: [Worktree]] = [:]
 
+    /// Commits still glowing, and how far each one's glow and unfolding have got.
+    private var fresh = Set<String>()
+    /// Commits that have just been seen, whose tint is fading away.
+    private var leaving = Set<String>()
+    private var leavingFor = 0.0
+    private var reveals: [String: Reveal] = [:]
+    /// Where each row starts while rows are unfolding. Nil the rest of the time, when they're evenly spaced.
+    private var tops: [CGFloat]?
+    private var clock: CADisplayLink?
+    private var clockTime: CFTimeInterval = 0
+
+    /// A new commit's row opens from nothing, then its background pulses a few times and settles to a quiet tint.
+    private struct Reveal {
+        static let opening = 0.42, pulse = 1.5, pulses = 3.0
+        /// Seconds until it starts, so new commits open oldest first, the way they were made.
+        var delay = 0.0
+        var opens = false
+        var time = 0.0
+        var done: Bool { time >= delay + Self.opening + Self.pulse * Self.pulses }
+        var openness: CGFloat {
+            guard opens else { return 1 }
+            let t = min(1, max(0, (time - delay) / Self.opening))
+            return 1 - pow(1 - t, 3)
+        }
+        /// 0 to 1, each pulse softer than the last.
+        var glow: CGFloat {
+            let t = time - delay - Self.opening * 0.5
+            guard t > 0, !done else { return 0 }
+            return (1 - cos(t / Self.pulse * 2 * .pi)) / 2 * max(0, 1 - t / (Self.pulse * Self.pulses) * 0.6)
+        }
+    }
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
@@ -52,16 +87,21 @@ final class GraphView: NSView {
     private var laneWidth: CGFloat { layout_.laneCount < 2 ? 20 : min(20, 260 / CGFloat(layout_.laneCount - 1)) }
     private var gutter: CGFloat { margin * 2 + CGFloat(layout_.laneCount - 1) * laneWidth - 4 }
     private func x(_ col: Int) -> CGFloat { margin + CGFloat(col) * laneWidth }
-    private func y(_ row: Int) -> CGFloat { topPad + CGFloat(row) * rowHeight }
+    private func y(_ row: Int) -> CGFloat { tops.map { $0[min(row, $0.count - 1)] } ?? topPad + CGFloat(row) * rowHeight }
+    private func openness(_ row: Int) -> CGFloat { tops == nil ? 1 : reveals[layout_.rows[row].commit.id]?.openness ?? 1 }
+    private func height(_ row: Int) -> CGFloat { rowHeight * openness(row) }
     private func row(at point: NSPoint) -> Int? {
+        if let tops { return tops.dropLast().lastIndex { $0 <= point.y }.flatMap { point.y < tops[$0 + 1] ? $0 : nil } }
         let i = Int(floor((point.y - topPad) / rowHeight))
         return layout_.rows.indices.contains(i) ? i : nil
     }
 
     // MARK: Taking in changes
 
-    func update() {
+    func update(fresh new: Set<String> = [], animate: Bool = false) {
         guard let model, let scroll = enclosingScrollView else { return }
+        let before = layout_.index
+        tops = nil   // until the end, so everything below works with rows in their final places
         let isNew = repoID != model.repo?.id
         if isNew { scrollStamp = model.scroll?.stamp ?? scrollStamp; if model.scroll != nil { scrollStamp -= 1 } }
         if isNew || layout_ != model.layout {
@@ -94,7 +134,65 @@ final class GraphView: NSView {
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
         }
+        reveal(new, animate: animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, since: isNew ? [:] : before)
         needsDisplay = true
+    }
+
+    /// Starts the glow on commits that have just arrived, and opens a space for the ones that weren't in the graph before.
+    private func reveal(_ new: Set<String>, animate: Bool, since before: [String: Int]) {
+        let seenNow = fresh.subtracting(new)
+        if !animate { leaving = [] } else if !seenNow.isEmpty { leaving = seenNow; leavingFor = 0 }
+        fresh = new
+        reveals = animate ? reveals.filter { new.contains($0.key) && layout_.index[$0.key] != nil } : [:]
+        if animate {
+            // Rows that are off screen don't need to open, and moving them would shift what's being read.
+            let seen = visibleRect
+            let starting = new.filter { reveals[$0] == nil }.compactMap { layout_.index[$0] }.sorted(by: >)
+            let gap = min(0.09, 0.6 / Double(max(1, starting.count)))
+            for (n, i) in starting.enumerated() {
+                let id = layout_.rows[i].commit.id
+                let opens = before[id] == nil && y(i) + rowHeight > seen.minY && y(i) < seen.maxY
+                reveals[id] = Reveal(delay: Double(n) * gap, opens: opens)
+            }
+        }
+        place()
+        if !leaving.isEmpty || reveals.values.contains(where: { !$0.done }) { startClock() } else { stopClock() }
+    }
+
+    /// Works out where rows are while some of them are still opening.
+    private func place() {
+        guard reveals.values.contains(where: { $0.openness < 1 }) else { tops = nil; return }
+        var at = topPad
+        var all: [CGFloat] = []
+        all.reserveCapacity(layout_.rows.count + 1)
+        for row in layout_.rows { all.append(at); at += rowHeight * (reveals[row.commit.id]?.openness ?? 1) }
+        all.append(at)
+        tops = all
+    }
+
+    private func startClock() {
+        guard clock == nil, window != nil else { return }
+        clockTime = 0
+        let link = displayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        clock = link
+    }
+    private func stopClock() { clock?.invalidate(); clock = nil }
+
+    @objc private func step(_ link: CADisplayLink) {
+        // Time only passes while frames are being drawn, so nothing plays out behind another window.
+        let dt = clockTime == 0 ? 0 : min(0.05, link.timestamp - clockTime)
+        clockTime = link.timestamp
+        let moving = tops != nil
+        for id in reveals.keys { reveals[id]!.time += dt }
+        place()
+        let fading = leaving
+        leavingFor += dt
+        if leavingFor > 0.8 { leaving = [] }
+        if moving { needsDisplay = true } else {
+            for id in fading.union(reveals.keys) { if let i = layout_.index[id] { setNeedsDisplay(NSRect(x: 0, y: y(i), width: bounds.width, height: rowHeight)) } }
+        }
+        if leaving.isEmpty, reveals.values.allSatisfy(\.done) { stopClock() }
     }
 
     private func resize() {
@@ -110,7 +208,7 @@ final class GraphView: NSView {
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) { super.resizeSubviews(withOldSize: oldSize); needsDisplay = true }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); resize() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); resize(); if window == nil { stopClock() } }
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
 
     // MARK: Drawing
@@ -136,8 +234,19 @@ final class GraphView: NSView {
     private func backdrop(_ i: Int) -> NSColor {
         let active = window?.isKeyWindow == true && window?.firstResponder === self
         let tint: CGFloat = i == selected ? (active ? 0.12 : 0.09) : i == hovered ? 0.045 : 0
-        let canvas = Theme.canvas.usingColorSpace(.sRGB)!
+        var canvas = Theme.canvas.usingColorSpace(.sRGB)!
+        if isFresh(i) {
+            let id = layout_.rows[i].commit.id
+            let glow = fresh.contains(id) ? 0.1 + 0.2 * (reveals[id]?.glow ?? 0) : 0.1 * max(0, 1 - leavingFor / 0.8)
+            canvas = canvas.blended(withFraction: glow, of: NSColor.controlAccentColor.usingColorSpace(.sRGB)!)!
+        }
         return tint == 0 ? canvas : canvas.blended(withFraction: tint, of: Theme.ink.usingColorSpace(.sRGB)!)!
+    }
+
+    private func isFresh(_ i: Int) -> Bool {
+        guard !fresh.isEmpty || !leaving.isEmpty else { return false }
+        let id = layout_.rows[i].commit.id
+        return fresh.contains(id) || leaving.contains(id)
     }
 
     private func faded(_ i: Int) -> Bool {
@@ -151,13 +260,14 @@ final class GraphView: NSView {
         dirty.fill()
         guard !layout_.rows.isEmpty else { return }
         let first = max(0, Int((dirty.minY - topPad) / rowHeight) - 1)
-        let last = min(layout_.rows.count - 1, Int((dirty.maxY - topPad) / rowHeight) + 1)
+        // Rows that are still opening take less room, so more of them fit.
+        let last = min(layout_.rows.count - 1, Int((dirty.maxY - topPad) / rowHeight) + 1 + (tops == nil ? 0 : reveals.count))
         guard first <= last else { return }
         let inks = inks()
 
-        for i in first...last where i == selected || i == hovered {
+        for i in first...last where (i == selected || i == hovered || isFresh(i)) && height(i) > 3 {
             backdrop(i).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 8, y: y(i) + 1, width: bounds.width - 16, height: rowHeight - 2), xRadius: 8, yRadius: 8).fill()
+            NSBezierPath(roundedRect: NSRect(x: 8, y: y(i) + 1, width: bounds.width - 16, height: height(i) - 2), xRadius: 8, yRadius: 8).fill()
         }
         for i in first...last { drawLines(i, inks) }
         for i in first...last { drawConnectors(i, inks) }
@@ -178,7 +288,7 @@ final class GraphView: NSView {
     }
 
     private func drawLines(_ i: Int, _ inks: Inks) {
-        let row = layout_.rows[i], top = y(i), mid = top + rowHeight / 2, bottom = top + rowHeight
+        let row = layout_.rows[i], top = y(i), mid = top + height(i) / 2, bottom = top + height(i)
         func vertical(_ line: GraphLayout.Line, _ from: CGFloat, _ to: CGFloat) {
             let path = NSBezierPath()
             path.move(to: NSPoint(x: x(line.col), y: from))
@@ -195,10 +305,10 @@ final class GraphView: NSView {
     private func drawConnectors(_ i: Int, _ inks: Inks) {
         let row = layout_.rows[i]
         guard !row.joins.isEmpty || !row.splits.isEmpty else { return }
-        let mid = y(i) + rowHeight / 2, from = x(row.col)
+        let mid = y(i) + height(i) / 2, from = x(row.col)
         func connect(_ line: GraphLayout.Line, end: CGFloat) {
             let to = x(line.col), way: CGFloat = to > from ? 1 : -1
-            let r = min(11, abs(to - from)), vertical: CGFloat = end > mid ? 1 : -1
+            let r = min(11, abs(to - from), height(i) / 2), vertical: CGFloat = end > mid ? 1 : -1
             let path = NSBezierPath()
             path.move(to: NSPoint(x: from, y: mid))
             path.line(to: NSPoint(x: to - way * r, y: mid))
@@ -213,14 +323,15 @@ final class GraphView: NSView {
         }
         let far: (GraphLayout.Line, GraphLayout.Line) -> Bool = { abs($0.col - row.col) > abs($1.col - row.col) }
         for line in row.joins.sorted(by: far) { connect(line, end: y(i)) }
-        for line in row.splits.sorted(by: far) { connect(line, end: y(i) + rowHeight) }
+        for line in row.splits.sorted(by: far) { connect(line, end: y(i) + height(i)) }
     }
 
     private func drawNode(_ i: Int, _ inks: Inks) {
-        let row = layout_.rows[i], center = NSPoint(x: x(row.col), y: y(i) + rowHeight / 2)
+        let row = layout_.rows[i], center = NSPoint(x: x(row.col), y: y(i) + height(i) / 2), scale = openness(i)
         let color = faded(i) && matches == nil ? inks.dim[layout_.strands[row.strand].color + 1] : ink(row.strand, inks)
-        func disc(_ r: CGFloat) -> NSBezierPath {
-            NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+        func disc(_ size: CGFloat) -> NSBezierPath {
+            let r = size * scale
+            return NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
         }
         func ring(_ r: CGFloat, _ width: CGFloat, dash: Bool = false) {
             let path = disc(r)
@@ -323,8 +434,10 @@ final class GraphView: NSView {
     }
 
     private func drawText(_ i: Int, _ inks: Inks) {
-        let row = layout_.rows[i], commit = row.commit, mid = y(i) + rowHeight / 2
-        let alpha: CGFloat = faded(i) ? 0.3 : 1
+        let row = layout_.rows[i], commit = row.commit, mid = y(i) + height(i) / 2
+        // While a row opens, its words wait until there's room for them.
+        let alpha: CGFloat = (faded(i) ? 0.3 : 1) * max(0, openness(i) * 2 - 1)
+        guard alpha > 0 else { return }
         let color = Theme.color(layout_.strands[row.strand])
         var left = gutter, right = bounds.width - 22
 
@@ -356,7 +469,7 @@ final class GraphView: NSView {
         }
         let chipEnd = left + (right - left) * 0.6
         for (n, var chip) in all.enumerated() {
-            if alpha < 1 { chip.solid = false }
+            if faded(i) { chip.solid = false }
             let rest = all.count - n
             if n > 0, left > chipEnd - 70 || n >= 4 {
                 put("+\(rest)", Self.chipFont, Theme.soft.withAlphaComponent(alpha), Self.tail, x: left + 2, width: 30, mid: mid)

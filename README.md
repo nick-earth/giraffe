@@ -30,7 +30,7 @@ On its second launch Giraffe asks whether to check for updates. If you say yes, 
 
 ## Privacy
 
-Giraffe collects nothing: no accounts, analytics or tracking. It only goes online to check for updates, if you allow it, and to run `git fetch`, which is off unless you turn it on. See the [privacy page](https://giraffe.nick.earth/privacy).
+Giraffe collects nothing: no accounts, analytics or tracking. It only goes online to check for updates, if you allow it, to run `git fetch`, and to ask GitHub about signed commits your Mac can't check. The last two are off unless you turn them on. See the [privacy page](https://giraffe.nick.earth/privacy).
 
 ## Check a download
 
@@ -59,6 +59,9 @@ The pictures in this README are of pretend, giraffe-themed projects (`Tools/demo
 ./test.sh ~/Developer                   # read every project in a folder
 bash Tests/security.sh "$(mktemp -d)"   # projects that try to make Giraffe run something
 ./Tests/syntax.sh                       # code colouring in every language, and that no file can break it
+./Tests/groups.sh                       # sidebar groups: nothing gets lost, and bad settings can't break them
+./Tests/github.sh                       # asking GitHub about signatures, with saved replies
+./Tests/needs.sh                        # the Needs You page: what counts, and nothing twice
 ./Tests/updater.sh                      # only a real, newer, signed and notarized Giraffe can update Giraffe
 ```
 
