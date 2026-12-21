@@ -19,8 +19,9 @@ struct Sidebar: View {
 
     private var list: some View {
         List(selection: $store.selection) {
-            Label("Needs You", systemImage: "tray").tag(Store.overview)
+            Label("Needs You", systemImage: "tray")
                 .badge(store.needs.filter { $0.kind != .stale }.count)
+                .tag(Store.overview)   // last: a badge around it hides it from the list, and the row can't be clicked
             let shown = store.filtered
             if groups.shown {
                 GroupSections(groups: groups, repos: shown, filtering: !store.filter.trimmingCharacters(in: .whitespaces).isEmpty, target: $target, addFolders: store.add) { row($0) }
