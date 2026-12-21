@@ -13,7 +13,12 @@ struct Sidebar: View {
                 .sheet(item: $groups.editing) { GroupEditor(groups: groups, draft: $0) }
             Divider()
             FetchBar(fetches: store.fetches)
-            folders
+            HStack(spacing: 0) {
+                folders
+                SettingsLink { Image(systemName: "gearshape").padding(8).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Settings").accessibilityLabel("Settings").padding(.trailing, 10)
+            }
         }
     }
 
@@ -74,7 +79,7 @@ struct Sidebar: View {
                 Button("Look for New Projects") { Task { await store.scan() } }
             } label: {
                 HStack(spacing: 7) {
-                    if store.scanning { ProgressView().controlSize(.small) } else { Image(systemName: "folder.badge.gearshape") }
+                    if store.scanning { ProgressView().controlSize(.small) } else { Image(systemName: "folder").accessibilityHidden(true) }
                     Text(store.scanning ? "Looking for projects…" : store.roots.count == 1 ? (store.roots[0] as NSString).abbreviatingWithTildeInPath : plural(store.roots.count, "folder"))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer()
@@ -83,7 +88,7 @@ struct Sidebar: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .foregroundStyle(.secondary).font(.callout)
-            .padding(.horizontal, 18).padding(.vertical, 11)
+            .padding(.leading, 18).padding(.vertical, 11)
     }
 }
 

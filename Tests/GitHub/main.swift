@@ -30,7 +30,7 @@ print("When to ask")
 func signed(_ kind: Signature.Kind, _ verdict: Signature.Verdict) -> Bool { GitHubCheck.canHelp(with: Signature(kind: kind, verdict: verdict)) }
 check(signed(.pgp, .unchecked) && signed(.ssh, .untrusted) && signed(.x509, .unchecked), "signatures this Mac can't judge")
 check(!signed(.none, .unchecked), "not for unsigned commits")
-check(!signed(.ssh, .good), "not when this Mac verified it")
+check(signed(.ssh, .good), "and ones it verified, for a second opinion")
 check(!signed(.ssh, .bad) && !signed(.pgp, .revoked) && !signed(.pgp, .expired), "never when this Mac found something wrong, so GitHub can't overrule it")
 
 print("Finding the repository")
@@ -62,6 +62,12 @@ got = await fake.ask(); check(got == .verified, "when GitHub's own checker is do
 fake = Fake(200, reply(true, "valid", other)); got = await fake.ask(); check(got == .unreachable, "a reply about another commit counts for nothing")
 fake = Fake(200, "<html>Sign in to the hotel Wi-Fi</html>"); got = await fake.ask(); check(got == .unreachable, "a page that isn't GitHub's reply counts for nothing")
 fake.body = #"{"sha":"\#(sha)"}"#; got = await fake.ask(); check(got == .unreachable, "nor one without a verdict")
+
+print("What's remembered")
+fake = Fake(200, reply(true, "valid")); var kept = await fake.github.remembered(sha, in: repo); check(kept == nil, "nothing before asking")
+_ = await fake.ask(); kept = await fake.github.remembered(sha, in: repo); check(kept == .verified && fake.asked.count == 1, "an answer, without asking again")
+kept = await fake.github.remembered(other, in: repo); check(kept == nil, "but not for another commit")
+fake = Fake(503, ""); _ = await fake.ask(); kept = await fake.github.remembered(sha, in: repo); check(kept == nil, "and not a failure to answer")
 
 print("Private, unpushed, busy or offline")
 fake = Fake(404, notFound); got = await fake.ask(); _ = await fake.ask()

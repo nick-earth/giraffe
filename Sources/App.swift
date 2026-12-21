@@ -79,7 +79,7 @@ struct SettingsView: View {
             Section {
                 Toggle(isOn: $askGitHub) {
                     Text("Check signatures with GitHub")
-                    Text("When this Mac can’t check the signed commit you’re viewing, asks GitHub, sending the repository’s name and the commit’s hash. Public projects on GitHub only.")
+                    Text("Asks GitHub about the signed commit you’re viewing, sending the repository’s name and the commit’s hash. Public projects on GitHub only.")
                 }
             }
             Section { Toggle("Check for updates automatically", isOn: Binding(get: { updater.automatic == true }, set: { updater.automatic = $0 })) }
