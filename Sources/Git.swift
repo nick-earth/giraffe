@@ -684,6 +684,8 @@ enum RepoReader {
         guard let start = header.range(of: "\ngpgsig") else { return result }
         let block = header[start.upperBound...]
         result.kind = block.contains("BEGIN SSH SIGNATURE") ? .ssh : block.contains("BEGIN PGP") ? .pgp : .x509
+        if let line = header[..<start.lowerBound].split(separator: "\n").last(where: { $0.hasPrefix("committer ") }),
+           let open = line.lastIndex(of: "<"), let close = line.lastIndex(of: ">"), open < close { result.email = line[line.index(after: open)..<close].lowercased() }
 
         // A repository's settings can name the program that checks signatures, so only ever run known ones.
         let gpg = ["/opt/homebrew/bin/gpg", "/usr/local/bin/gpg", "/usr/local/MacGPG2/bin/gpg"].first(where: FileManager.default.isExecutableFile)

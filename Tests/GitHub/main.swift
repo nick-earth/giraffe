@@ -69,6 +69,29 @@ _ = await fake.ask(); kept = await fake.github.remembered(sha, in: repo); check(
 kept = await fake.github.remembered(other, in: repo); check(kept == nil, "but not for another commit")
 fake = Fake(503, ""); _ = await fake.ask(); kept = await fake.github.remembered(sha, in: repo); check(kept == nil, "and not a failure to answer")
 
+print("The same key again")
+let print1 = "35E6EEC741684F69F7800794E1BEC64A542CFB17"
+func made(_ key: String = print1, _ email: String = "maya@example.com", _ verdict: Signature.Verdict = .good) -> GitHubCheck.Signer? {
+    GitHubCheck.Signer(Signature(kind: .pgp, verdict: verdict, key: key, email: email))
+}
+let maya = made()!
+fake = Fake(200, reply(true, "valid")); _ = await fake.github.ask(about: sha, in: repo, by: maya)
+got = await fake.github.ask(about: other, in: repo, by: maya); check(got == .knownKey && fake.asked.count == 1, "isn't asked about: GitHub has verified it for this committer")
+kept = await fake.github.remembered(other, in: repo, by: maya); check(kept == .knownKey, "and shows without a wait")
+kept = await fake.github.remembered(sha, in: repo, by: maya); check(kept == .verified, "the commit GitHub did look at still says so")
+kept = await fake.github.remembered(other, in: repo, by: made(print1, "tom@example.com")); check(kept == nil, "not for the same key with another committer's email")
+kept = await fake.github.remembered(other, in: repo, by: made(String(print1.reversed()))); check(kept == nil, "nor another key")
+kept = await fake.github.remembered(other, in: repo); check(kept == nil, "nor a signature this Mac didn't check")
+check(made(print1, "maya@example.com", .unchecked) == nil && made(print1, "maya@example.com", .bad) == nil && made(print1, "maya@example.com", .expired) == nil, "a key a commit only claims to have never counts")
+check(made("E1BEC64A542CFB17") == nil && made(print1, "") == nil, "nor a shortened key, or a commit without an email")
+check(made("SHA256:abc", "maya@example.com", .untrusted) != nil, "a checked signature counts when this Mac doesn't know whose key it is")
+fake.time += GitHubCheck.keyFor + 1; fake.body = reply(true, "valid", other)
+got = await fake.github.ask(about: other, in: repo, by: maya); check(got == .verified && fake.asked.count == 2, "asked again after a day")
+fake = Fake(200, reply(false, "unknown_key")); _ = await fake.github.ask(about: sha, in: repo, by: maya)
+kept = await fake.github.remembered(other, in: repo, by: maya); check(kept == nil, "a key GitHub doesn't vouch for is never passed on")
+fake = Fake(404, notFound); _ = await fake.github.ask(about: sha, in: repo, by: maya)
+kept = await fake.github.remembered(other, in: repo, by: maya); check(kept == nil, "nor one it couldn't see")
+
 print("Private, unpushed, busy or offline")
 fake = Fake(404, notFound); got = await fake.ask(); _ = await fake.ask()
 check(got == .unseen && fake.asked.count == 1, "private or unpushed, and not asked again straight away")

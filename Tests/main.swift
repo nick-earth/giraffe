@@ -38,7 +38,7 @@ let args = CommandLine.arguments
 let root = args[1]
 if args.contains("--signature") {   // used by Tests/signing.sh
     let s = RepoReader.signature(of: args.last!, in: root)
-    print(s.kind, s.verdict, s.signer.isEmpty ? "-" : s.signer, s.key.isEmpty ? "-" : "key")
+    print(s.kind, s.verdict, s.signer.isEmpty ? "-" : s.signer, s.key.isEmpty ? "-" : "key", s.email.isEmpty ? "-" : s.email)
     exit(0)
 }
 if args.contains("--fetch") {   // used by Tests/fetch.sh
