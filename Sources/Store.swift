@@ -372,6 +372,10 @@ final class ProjectModel: ObservableObject {
     @Published private(set) var message = ""
     /// Nil until it has been looked up.
     @Published private(set) var signature: Signature?
+    /// Where GitHub has the project, if it does. Read with the signature, so its lines never change their minds about asking.
+    private(set) var gitHub: GitHubCheck.Repository?
+    /// The one before it, which is most likely what the next commit's looks like.
+    private(set) var lastSignature: Signature?
     @Published private(set) var files: [FileChange]?
     @Published private(set) var file: FileChange?
     @Published private(set) var diff: Diff?
@@ -509,8 +513,8 @@ final class ProjectModel: ObservableObject {
         // On its own, because checking a key can be slow and the files shouldn't wait for it.
         if commit.isCommit {
             Task {
-                let found = await Git.background { RepoReader.signature(of: commit.id, in: repo.id) }
-                if stamp == detailStamp { signature = found }
+                let (found, home) = await Git.background { (RepoReader.signature(of: commit.id, in: repo.id), RepoReader.gitHub(repo)) }
+                if stamp == detailStamp { gitHub = home; lastSignature = found; signature = found }
             }
         }
         Task {

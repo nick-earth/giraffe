@@ -49,6 +49,8 @@ struct Signature: Equatable {
     var verdict = Verdict.unchecked
     var signer = ""
     var key = ""
+    /// The committer's email, as written in the commit. The signature covers it.
+    var email = ""
 }
 
 enum RefKind: Equatable { case local, remote, tag }

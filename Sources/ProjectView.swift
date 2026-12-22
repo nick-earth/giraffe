@@ -322,7 +322,8 @@ struct CommitDetail: View {
                     if commit.byClaude { Label("with Claude", systemImage: "sparkle").labelStyle(TightLabel()).foregroundStyle(Color.claude) }
                 }
                 Text(commit.date.formatted(date: .abbreviated, time: .shortened) + " (\(commit.date.ago))")
-                if let signature = model.signature { SignatureLines(signature: signature, commit: commit.id, repo: repo, asks: askGitHub).id(commit.id) }
+                if let signature = model.signature { SignatureLines(signature: signature, commit: commit.id, home: model.gitHub, asks: askGitHub).id(commit.id) }
+                else { SignatureLines.space(like: model.lastSignature, home: model.gitHub, asks: askGitHub) }
                 VStack(alignment: .leading, spacing: 5) {
                     hash(commit.id) { Opener.copy(commit.id) }.help("Copy the full hash")
                     ForEach(Array(commit.parents.enumerated()), id: \.offset) { n, parent in
@@ -375,21 +376,24 @@ struct CommitDetail: View {
 }
 
 /// Whether a commit was signed with a key, and who vouches for it: this Mac, GitHub if it's asked, or both.
+/// Every line it will need is there from the start, so nothing below moves when GitHub answers.
 struct SignatureLines: View {
     var signature: Signature
     var commit: String
-    var repo: Repo
+    var home: GitHubCheck.Repository?
     var asks: Bool
-    @State private var gitHub = GitHub.unknown
+    @State private var answer: GitHubCheck.Answer?
+    @State private var waiting = false
     @Environment(\.accessibilityReduceMotion) private var still
 
-    private enum GitHub: Equatable { case unknown, elsewhere, asking, said(GitHubCheck.Answer) }
+    private var asking: Bool { asks && home != nil && GitHubCheck.canHelp(with: signature) }
+    /// What this Mac makes of it. If it can't tell and GitHub is asked, the one line is GitHub's.
+    private var showsLocal: Bool { !asking || signature.verdict == .good }
 
-    private var asking: Bool { asks && GitHubCheck.canHelp(with: signature) }
-    /// What this Mac makes of it. Not being able to tell isn't worth saying while GitHub might, or once it has.
-    private var showsLocal: Bool {
-        guard asking, signature.verdict != .good else { return true }
-        switch gitHub { case .unknown, .asking, .said(.verified): return false; case .elsewhere, .said: return true }
+    /// Room for a signature that's still being read, going by the last one.
+    static func space(like last: Signature?, home: GitHubCheck.Repository?, asks: Bool) -> some View {
+        let likely = last ?? (asks ? Signature(kind: .ssh, verdict: .good, key: "key") : Signature())
+        return SignatureLines(signature: likely, commit: "", home: last == nil ? .init(owner: "", name: "") : home, asks: asks).hidden()
     }
 
     var body: some View {
@@ -398,20 +402,22 @@ struct SignatureLines: View {
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 if showsLocal {
-                    SignatureMark(words: words, icon: icon, tint: tint).transition(.opacity)
+                    SignatureMark(words: words, icon: icon, tint: tint)
                         .help(asks || signature.verdict == .good ? "Checked against the keys on this Mac."
                               : "Checked against the keys on this Mac. GitHub keeps its own list, and Giraffe can ask it: see Settings.")
                 }
                 if asking {
-                    switch gitHub {
-                    case .unknown, .elsewhere: EmptyView()
-                    case .asking: SignatureMark(words: "Checking with GitHub…", tint: .soft)
-                        .transition(.asymmetric(insertion: .opacity, removal: .identity))   // gone at once, so it never overlaps the answer
-                    case .said(let answer):
-                        SignatureMark(words: answer.words + (showsLocal ? "" : ", signed with \(kind)"), icon: answer == .verified ? "checkmark.seal.fill" : "seal",
-                                      tint: answer == .verified ? .added : answer.isFinal ? .soft : .faint, arrives: !still && answer == .verified)
-                            .transition(.opacity)
-                            .help(answer.help + (showsLocal ? "" : " This Mac doesn’t have the key to check it."))
+                    ZStack(alignment: .topLeading) {
+                        SignatureMark(words: said(.verified), icon: "checkmark.seal.fill", tint: .added).hidden()   // the answer's size, from the start
+                        if let answer {
+                            SignatureMark(words: said(answer), icon: answer.isGood ? "checkmark.seal.fill" : "seal",
+                                          tint: answer.isGood ? .added : answer.isFinal ? .soft : .faint, arrives: waiting && !still && answer.isGood)
+                                .transition(.opacity)
+                                .help(answer.help + (showsLocal || answer == .knownKey ? "" : " It’s signed with \(kind), and this Mac doesn’t have the key to check it."))
+                        } else if waiting {
+                            SignatureMark(words: "Checking with GitHub…", tint: .soft)
+                                .transition(.asymmetric(insertion: .opacity, removal: .identity))   // gone at once, so it never overlaps the answer
+                        }
                     }
                 }
                 if !signature.key.isEmpty {
@@ -423,20 +429,25 @@ struct SignatureLines: View {
         }
     }
 
-    private func ask() async {
-        gitHub = .unknown
-        guard asking else { return }
-        guard let home = await Git.background({ [repo] in RepoReader.gitHub(repo) }) else { gitHub = .elsewhere; return }
-        // An answer from earlier is simply there.
-        if let known = await GitHubCheck.shared.remembered(commit, in: home) { gitHub = .said(known); return }
-        guard !Task.isCancelled else { return }
-        withAnimation(still ? nil : .smooth(duration: 0.2)) { gitHub = .asking }
-        // Going through the graph with the arrow keys shouldn't ask about every commit on the way.
-        try? await Task.sleep(for: .seconds(0.5))
-        guard !Task.isCancelled, let answer = await GitHubCheck.shared.ask(about: commit, in: home), !Task.isCancelled else { return }
-        withAnimation(still ? nil : .smooth(duration: 0.35)) { gitHub = .said(answer) }
+    private func said(_ answer: GitHubCheck.Answer) -> String {
+        showsLocal || !answer.isGood ? answer.words : "\(answer.words), signed with \(kind)"
     }
 
+    private func ask() async {
+        answer = nil; waiting = false
+        guard asking, !commit.isEmpty, let home else { return }
+        // An answer from earlier is simply there.
+        if let known = await GitHubCheck.shared.remembered(commit, in: home, by: signer) { answer = known; return }
+        guard !Task.isCancelled else { return }
+        withAnimation(still ? nil : .smooth(duration: 0.2)) { waiting = true }
+        // Going through the graph with the arrow keys shouldn't ask about every commit on the way.
+        try? await Task.sleep(for: .seconds(0.5))
+        guard !Task.isCancelled, let found = await GitHubCheck.shared.ask(about: commit, in: home, by: signer), !Task.isCancelled else { return }
+        // GitHub's reasons for a no can be long enough to need a second line, and that shouldn't slide into place.
+        withAnimation(still || !found.isGood ? nil : .smooth(duration: 0.35)) { answer = found }
+    }
+
+    private var signer: GitHubCheck.Signer? { GitHubCheck.Signer(signature) }
     private var kind: String { signature.kind.rawValue }
     private var words: String {
         switch signature.verdict {
@@ -469,7 +480,7 @@ struct SignatureMark: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Group {
                 if let icon { Image(systemName: icon).imageScale(.small).scaleEffect(arrives && !landed ? 0.3 : 1) }
-                else { ProgressView().controlSize(.mini).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+                else { Image(systemName: "seal").imageScale(.small).hidden().overlay { ProgressView().controlSize(.mini).scaleEffect(0.85).fixedSize() } }   // as tall as an icon
             }
             .frame(width: 13)
             Text(words).fixedSize(horizontal: false, vertical: true)
