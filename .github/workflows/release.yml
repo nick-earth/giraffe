@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   release:
-    runs-on: macos-26
+    runs-on: macos-26-intel   # GitHub's Apple silicon Macs (macos-26) are often all taken; these start at once and build for both kinds
     environment: release     # the signing secrets live here, and only version tags can reach them
     permissions:
       contents: write        # create the draft release
