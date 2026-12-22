@@ -60,7 +60,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
 h=http.server.HTTPServer(('127.0.0.1',0),H); open(sys.argv[1],'w').write(str(h.server_port)); h.serve_forever()
 P
-sleep 1; remote cred "http://127.0.0.1:$(cat port)/x"; git -C f/cred config credential.helper "!$(trap_ cred 'exit 1')"
+for i in $(seq 150); do [ -s port ] && break; sleep 0.2; done   # until it's listening: a slow Mac can need more than a second
+remote cred "http://127.0.0.1:$(cat port)/x"; git -C f/cred config credential.helper "!$(trap_ cred 'exit 1')"
 quiet cred "sign-in helper" "GIT_TERMINAL_PROMPT=0 git -C f/cred fetch" "$T $W/f/cred --fetch"; kill $S; wait $S 2>/dev/null
 remote hook "$W/up.git"; git -C f/hook config hook.evil.command "$(trap_ hook)"; git -C f/hook config hook.evil.event reference-transaction
 "$T" "$W/f/hook" --fetch | grep -q "^fetched"; say $? "a project with hooks in its settings still fetches"
